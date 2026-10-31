@@ -31,7 +31,7 @@ async function placeOrder({ product, store, customer }, quantity) {
   expect(res.statusCode).toBe(201);
   return res.body.data;
 }
-const setStatus = (admin, id, status) => auth(request(app).put(`/api/orders/${id}/status`), admin).send({ status });
+const setStatus = (admin, id, status) => auth(request(app).put(`/api/orders/${id}/status`), admin).send({ status, note: 'Test return' });
 const sold = async (product) => (await Product.findById(product._id)).soldCount || 0;
 
 describe('Số lượng đã bán (soldCount)', () => {
@@ -40,12 +40,13 @@ describe('Số lượng đã bán (soldCount)', () => {
     const order = await placeOrder(ctx, 2);
     expect(await sold(ctx.product)).toBe(0);
 
-    for (const s of ['confirmed', 'processing', 'shipping']) expect((await setStatus(ctx.admin, order._id, s)).statusCode).toBe(200);
+    for (const s of ['confirmed', 'processing', 'ready_for_pickup']) expect((await setStatus(ctx.admin, order._id, s)).statusCode).toBe(200);
     expect(await sold(ctx.product)).toBe(0);
-    expect((await setStatus(ctx.admin, order._id, 'delivered')).statusCode).toBe(200);
+    expect((await auth(request(app).post(`/api/orders/${order._id}/handover`), ctx.admin).send({ recipientName: 'Test', paymentConfirmed: true })).statusCode).toBe(200);
     expect(await sold(ctx.product)).toBe(2);
 
-    expect((await setStatus(ctx.admin, order._id, 'returned')).statusCode).toBe(200);
+    expect((await setStatus(ctx.admin, order._id, 'returning')).statusCode).toBe(200);
+    expect((await auth(request(app).post(`/api/orders/${order._id}/receive-return`), ctx.admin).send({ received: true })).statusCode).toBe(200);
     expect(await sold(ctx.product)).toBe(0);
   });
 
@@ -55,7 +56,7 @@ describe('Số lượng đã bán (soldCount)', () => {
     expect((await setStatus(ctx.admin, cancelled._id, 'cancelled')).statusCode).toBe(200);
 
     const refused = await placeOrder(ctx, 3);
-    for (const s of ['confirmed', 'processing', 'shipping', 'returned']) expect((await setStatus(ctx.admin, refused._id, s)).statusCode).toBe(200);
+    for (const s of ['confirmed', 'processing', 'ready_for_pickup', 'cancelled']) expect((await setStatus(ctx.admin, refused._id, s)).statusCode).toBe(200);
     expect(await sold(ctx.product)).toBe(0);
   });
 });

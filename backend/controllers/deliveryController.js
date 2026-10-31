@@ -6,6 +6,7 @@ const Notification = require('../models/Notification');
 const asyncHandler = require('../utils/asyncHandler');
 const { getScopedStoreId } = require('../middlewares/authMiddleware');
 const { transitionOrder, inScope } = require('./orderController');
+const { searchFilter } = require('../utils/search');
 
 // Giao nhận hàng (UC37 – UC40). Hai vai:
 //  - Quản lý chi nhánh (quyền deliveries.manage): phân công đơn cho nhân viên giao hàng, xác nhận đã nhận tiền COD.
@@ -36,9 +37,17 @@ async function findShippers(storeId) {
 const getDeliveries = asyncHandler(async (req, res) => {
   const filter = { deliveryMethod: 'home_delivery', ...storeFilter(req) };
   if (req.query.view === 'cod') Object.assign(filter, { paymentMode: 'cod', codCollectedAt: { $ne: null }, codSettledAt: null });
+  else if (req.query.view === 'returns') filter.status = 'returning';
   else filter.status = { $in: [...ASSIGNABLE, 'shipping'] };
-  const orders = await Order.find(filter).populate(...POPULATE_STORE).populate(...POPULATE_SHIPPER).sort({ createdAt: 1 }).limit(200);
-  res.json({ data: orders });
+  Object.assign(filter, searchFilter(req.query.q));
+  const page = Math.min(1000000, Math.max(1, Math.floor(Number(req.query.page) || 1)));
+  const limit = Math.min(100, Math.max(1, Math.floor(Number(req.query.limit) || 25)));
+  const [orders, total, cod] = await Promise.all([
+    Order.find(filter).populate(...POPULATE_STORE).populate(...POPULATE_SHIPPER).sort({ createdAt: 1, _id: 1 }).skip((page - 1) * limit).limit(limit),
+    Order.countDocuments(filter),
+    req.query.view === 'cod' ? Order.aggregate([{ $match: { ...filter, ...(filter.storeId ? { storeId: new mongoose.Types.ObjectId(filter.storeId) } : {}) } }, { $group: { _id: null, total: { $sum: '$grandTotal' } } }]) : Promise.resolve([])
+  ]);
+  res.json({ data: orders, total, page, totalPages: Math.ceil(total / limit), codTotal: cod[0]?.total || 0 });
 });
 
 // @route GET /api/deliveries/shippers?storeId= - quản lý: nhân viên giao hàng chọn được
@@ -81,11 +90,12 @@ const assignShipper = asyncHandler(async (req, res) => {
 // @route GET /api/deliveries/mine - UC38 nhân viên giao hàng: đơn được giao + tiền COD đang giữ
 const getMyDeliveries = asyncHandler(async (req, res) => {
   const mine = { shipperId: req.account._id };
-  const [active, codPending] = await Promise.all([
-    Order.find({ ...mine, status: { $in: [...ASSIGNABLE, 'shipping'] } }).populate(...POPULATE_STORE).sort({ assignedAt: 1 }),
-    Order.find({ ...mine, paymentMode: 'cod', codCollectedAt: { $ne: null }, codSettledAt: null }).select('orderCode grandTotal codCollectedAt')
+  const [active, codPending, history] = await Promise.all([
+    Order.find({ ...mine, ...storeFilter(req), status: { $in: [...ASSIGNABLE, 'shipping', 'returning'] } }).populate(...POPULATE_STORE).sort({ assignedAt: 1 }),
+    Order.find({ ...mine, paymentMode: 'cod', codCollectedAt: { $ne: null }, codSettledAt: null }).select('orderCode grandTotal codCollectedAt'),
+    Order.find({ ...mine, status: { $in: ['delivered', 'returned'] } }).populate(...POPULATE_STORE).populate('handover.by receipt.by', 'name').sort({ 'statusHistory.changedAt': -1 }).limit(50)
   ]);
-  res.json({ data: { active, codPending, codTotal: codPending.reduce((sum, o) => sum + o.grandTotal, 0) } });
+  res.json({ data: { active, history, codPending, codTotal: codPending.reduce((sum, o) => sum + o.grandTotal, 0) } });
 });
 
 // Đơn được phân công cho CHÍNH người gọi (nhân viên giao hàng) - không thì 403 / 404
@@ -95,7 +105,7 @@ async function loadOwnDelivery(req, res) {
     res.status(404).json({ message: 'Không tìm thấy đơn hàng' });
     return null;
   }
-  if (String(order.shipperId) !== String(req.account._id)) {
+  if (order.deliveryMethod !== 'home_delivery' || !inScope(req, order) || String(order.shipperId) !== String(req.account._id)) {
     res.status(403).json({ message: 'Đơn hàng không được phân công cho bạn' });
     return null;
   }
@@ -109,7 +119,7 @@ const pickUp = asyncHandler(async (req, res) => {
   if (order.status !== 'processing') {
     return res.status(400).json({ message: order.status === 'confirmed' ? 'Chi nhánh chưa chuẩn bị xong hàng' : 'Đơn không ở bước lấy hàng' });
   }
-  const result = await transitionOrder(req, order, 'shipping', { note: `Nhân viên giao hàng ${req.account.name} đã lấy hàng` });
+  const result = await transitionOrder(req, order, 'shipping', { action: 'shipperPickup', note: `Nhân viên giao hàng ${req.account.name} đã lấy hàng` });
   if (result.error) return res.status(result.error.status).json({ message: result.error.message });
   res.json({ data: result.updated });
 });
@@ -124,10 +134,14 @@ const reportResult = asyncHandler(async (req, res) => {
   const attempt = { at: new Date(), result, reason, by: req.account._id };
 
   if (result === 'success') {
+    const { validateHandover } = require('./fulfillmentController');
+    const checked = await validateHandover(req, order, true);
+    if (checked.error) return res.status(400).json({ message: checked.error });
     const done = await transitionOrder(req, order, 'delivered', {
+      action: 'deliverySuccess',
       note: 'Giao hàng thành công',
       // Đơn COD: tiền đã thu, nhân viên đang giữ cho tới khi nộp chi nhánh (UC40)
-      extraSet: order.paymentMode === 'cod' ? { codCollectedAt: new Date() } : {},
+      extraSet: { handover: checked.handover, ...(order.paymentMode === 'cod' ? { codCollectedAt: new Date(), receipt: { amount: order.grandTotal, at: new Date(), by: req.account._id, channel: 'shipper' } } : {}) },
       extraPush: { deliveryAttempts: attempt }
     });
     if (done.error) return res.status(done.error.status).json({ message: done.error.message });
@@ -142,14 +156,14 @@ const reportResult = asyncHandler(async (req, res) => {
   const failedSoFar = (order.deliveryAttempts || []).filter((a) => a.result === 'failed').length + 1;
   if (refused === true || failedSoFar >= maxAttempts) {
     const why = refused === true ? `Khách từ chối nhận hàng: ${reason}` : `Giao không thành công ${failedSoFar} lần: ${reason}`;
-    const back = await transitionOrder(req, order, 'returned', { note: why, extraPush: { deliveryAttempts: attempt } });
+    const back = await transitionOrder(req, order, 'returning', { action: 'deliveryReturn', note: why, extraPush: { deliveryAttempts: attempt } });
     if (back.error) return res.status(back.error.status).json({ message: back.error.message });
     return res.json({ data: back.updated });
   }
 
   // Hẹn giao lại: đơn vẫn "Đang giao", ghi lại lần giao thất bại
   const kept = await Order.findOneAndUpdate(
-    { _id: order._id, status: 'shipping', shipperId: req.account._id },
+    { _id: order._id, status: 'shipping', shipperId: req.account._id, $expr: { $eq: [{ $size: { $ifNull: ['$deliveryAttempts', []] } }, order.deliveryAttempts.length] } },
     { $push: { deliveryAttempts: attempt } },
     { new: true }
   );
@@ -159,7 +173,7 @@ const reportResult = asyncHandler(async (req, res) => {
     type: 'order',
     title: 'Giao hàng chưa thành công',
     message: `Đơn hàng ${order.orderCode} giao chưa thành công (${reason}), cửa hàng sẽ giao lại`,
-    link: `/orders/${order._id}`
+    link: `/account/orders/${order._id}`
   });
   res.json({ data: kept });
 });

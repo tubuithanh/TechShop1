@@ -31,6 +31,8 @@ const DEFAULT_SETTINGS = {
   productsPerPage: 20,
   maxImagesPerProduct: 10,
   defaultShippingFee: 30000,
+  vatRate: 10,
+  shippingVatRate:10,
   freeShippingThreshold: 0,
   maintenanceMode: false,
   maintenanceMessage: '',

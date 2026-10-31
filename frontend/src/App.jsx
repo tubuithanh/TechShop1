@@ -59,6 +59,7 @@ import AdminStaffPage from './pages/admin/AdminStaffPage';
 import AdminPermissionGroupsPage from './pages/admin/AdminPermissionGroupsPage';
 import AdminDeliveriesPage from './pages/admin/AdminDeliveriesPage';
 import AdminMyDeliveriesPage from './pages/admin/AdminMyDeliveriesPage';
+import AdminPosPage from './pages/admin/AdminPosPage';
 
 // Chặn truy cập toàn site khi bật chế độ bảo trì (Admin > Cấu hình hệ thống), trừ trang /login
 // (để admin/staff vẫn đăng nhập được và tự tắt bảo trì) và các tài khoản admin/staff đã đăng nhập.
@@ -182,6 +183,7 @@ export default function App() {
                   <Route index element={<PrivateRoute permissionPath="/admin"><AdminDashboardPage /></PrivateRoute>} />
                   <Route path="products" element={<PrivateRoute permissionPath="/admin/products"><AdminProductsPage /></PrivateRoute>} />
                   <Route path="orders" element={<PrivateRoute permissionPath="/admin/orders"><AdminOrdersPage /></PrivateRoute>} />
+                  <Route path="pos" element={<PrivateRoute permissionPath="/admin/pos"><AdminPosPage /></PrivateRoute>} />
                   <Route path="warranties" element={<PrivateRoute permissionPath="/admin/warranties"><AdminWarrantiesPage /></PrivateRoute>} />
                   <Route path="customers" element={<PrivateRoute permissionPath="/admin/customers"><AdminCustomersPage /></PrivateRoute>} />
                   <Route path="vouchers" element={<PrivateRoute permissionPath="/admin/vouchers"><AdminVouchersPage /></PrivateRoute>} />

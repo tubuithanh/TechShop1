@@ -36,6 +36,7 @@ const productSchema = new mongoose.Schema(
     // (dùng cho thẻ sản phẩm "từ X đ", lọc & sắp xếp theo giá). Giá thật khi mua lấy theo phiên bản.
     price: { type: Number, required: true },
     salePrice: { type: Number },
+    vatRate: { type: Number, default: 10, min: 0, max: 100 },
     variants: { type: [variantSchema], default: [] },
     // Giá THẬT khách phải trả - luôn được tính lại tự động (xem hook pre('validate') bên dưới),
     // không cho phép ghi trực tiếp. Tồn tại vì "giá gốc" (price) và "giá thật" (salePrice||price)

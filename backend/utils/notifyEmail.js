@@ -7,6 +7,8 @@ const { layout, infoTable, orderItemsTable, plain, esc, vnd } = require('./email
 // Email thông báo cho khách (đơn hàng, thanh toán, bảo hành). Gửi CHẠY NỀN: nghiệp vụ chính (đặt hàng, đổi
 // trạng thái...) không chờ và không bao giờ thất bại vì email - lỗi gửi chỉ được ghi log.
 const ORDER_STATUS = {
+  ready_for_pickup: 'Sẵn sàng nhận tại cửa hàng',
+  returning: 'Chờ nhận hàng trả về',
   pending: 'Chờ xác nhận',
   confirmed: 'Đã xác nhận',
   processing: 'Đang xử lý',
@@ -16,6 +18,8 @@ const ORDER_STATUS = {
   returned: 'Đã hoàn trả'
 };
 const ORDER_STATUS_MESSAGE = {
+  ready_for_pickup: 'Hàng đã được chuẩn bị xong. Bạn vui lòng đến cửa hàng đã chọn để nhận hàng.',
+  returning: 'Đơn hàng đang chờ cửa hàng tiếp nhận hàng trả về.',
   confirmed: 'Đơn hàng của bạn đã được xác nhận và đang được chuẩn bị.',
   processing: 'Đơn hàng đang được đóng gói tại cửa hàng.',
   shipping: 'Đơn hàng đã được giao cho đơn vị vận chuyển và đang trên đường tới bạn.',
@@ -23,7 +27,7 @@ const ORDER_STATUS_MESSAGE = {
   cancelled: 'Đơn hàng đã được hủy.',
   returned: 'Đơn hàng đã được ghi nhận hoàn trả.'
 };
-const PAYMENT_MODE = { cod: 'Thanh toán khi nhận hàng (COD)', vnpay: 'VNPay', bank_transfer: 'Chuyển khoản', momo: 'MoMo' };
+const PAYMENT_MODE = { cash: 'Tiền mặt tại quầy', cod: 'Thanh toán khi nhận hàng (COD)', vnpay: 'VNPay', bank_transfer: 'Chuyển khoản', momo: 'MoMo' };
 const WARRANTY_STATUS = {
   received: 'Đã tiếp nhận',
   checking: 'Đang kiểm tra',

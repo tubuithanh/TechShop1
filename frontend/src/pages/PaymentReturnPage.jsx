@@ -58,6 +58,7 @@ export default function PaymentReturnPage({ gateway = 'vnpay' }) {
         <Card.Body className="p-4">
           <div className="display-5 mb-2">{success ? '✅' : '❌'}</div>
           <h1 className="fs-4 fw-bold">{success ? 'Thanh toán thành công' : 'Thanh toán chưa thành công'}</h1>
+          {result?.refundStatus === 'pending' && <p className="text-warning">Đã nhận thanh toán nhưng đơn đã hủy/trả. Cửa hàng đang xử lý hoàn tiền; đơn không được giao tiếp.</p>}
           {result && (
             <p className="small text-muted mb-4">
               Đơn hàng <strong>{result.orderCode}</strong> — {result.amount?.toLocaleString('vi-VN')}đ

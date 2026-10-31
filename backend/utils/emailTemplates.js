@@ -58,6 +58,7 @@ function orderItemsTable(order) {
     ${line('Phí vận chuyển', vnd(order.shippingFee))}
     ${order.discountAmount ? line('Giảm giá', `-${vnd(order.discountAmount)}`) : ''}
     ${line('Tổng cộng', vnd(order.grandTotal), true)}
+    ${order.vat ? line('Giá trị chưa VAT', vnd(order.vat.netAmount)) + (order.vat.groups?.length ? order.vat.groups : [order.vat]).map(group=>line(`VAT ${esc(group.rate)}% (đã bao gồm)`,vnd(group.amount))).join('') : ''}
   </table>`;
 }
 

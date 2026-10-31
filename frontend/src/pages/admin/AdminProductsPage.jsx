@@ -18,6 +18,7 @@ function formatVND(value) {
 }
 
 const emptyForm = {
+  vatRate: 10,
   title: '',
   brandId: '',
   categoryId: '',
@@ -115,6 +116,7 @@ export default function AdminProductsPage() {
       return;
     }
     const payload = {
+      vatRate: Number(form.vatRate),
       title: form.title,
       brandId: form.brandId,
       categoryId: form.categoryId,
@@ -144,6 +146,7 @@ export default function AdminProductsPage() {
     const coverIdx = urls.findIndex((u) => u === p.featuredImage);
     setForm({
       title: p.title,
+      vatRate:p.vatRate ?? 10,
       brandId: p.brandId?._id || p.brandId || '',
       categoryId: p.categoryId?._id || p.categoryId || '',
       variants: (p.variants || []).map((v) => ({
@@ -231,7 +234,7 @@ export default function AdminProductsPage() {
           variant="primary"
           size="sm"
           onClick={() => {
-            setForm(emptyForm);
+            setForm({ ...emptyForm, vatRate:settings.vatRate ?? 10 });
             setEditingId(null);
             setShowForm(!showForm);
           }}
@@ -315,6 +318,11 @@ export default function AdminProductsPage() {
                     value={form.variants}
                     onChange={(variants) => setForm((prev) => ({ ...prev, variants }))}
                   />
+                </Col>
+                <Col md={6}>
+                  <Form.Label>Thuế VAT (%) *</Form.Label>
+                  <Form.Control type="number" required min={0} max={100} step={0.01} value={form.vatRate} onChange={e=>setForm({ ...form,vatRate:e.target.value==='' ? '' : Number(e.target.value) })} />
+                  <Form.Text>Áp dụng cho mọi phiên bản của sản phẩm. Giá bán đã gồm VAT; nhập 0 nếu thuế suất là 0%.</Form.Text>
                 </Col>
                 <Col xs={12}>
                   <Form.Label className="small fw-medium mb-2">

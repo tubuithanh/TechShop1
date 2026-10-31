@@ -8,6 +8,8 @@ const asyncHandler = require('../utils/asyncHandler');
 const { emailWarranty } = require('../utils/notifyEmail');
 const { searchFilter } = require('../utils/search');
 const { normalizePhone } = require('../utils/customerValidation');
+const { hasPermission } = require('../middlewares/authMiddleware');
+const { inScope } = require('./orderController');
 
 function generateTicketCode() {
   const rand = Math.floor(1000 + Math.random() * 9000);
@@ -53,10 +55,12 @@ const createWarrantyRequest = asyncHandler(async (req, res) => {
     return res.status(400).json({ message: `Chỉ được đính kèm tối đa ${MAX_WARRANTY_IMAGES} ảnh` });
   }
 
-  const order = await Order.findOne({ _id: orderId, userId: req.account._id, status: 'delivered' });
+  const staff = hasPermission(req, 'warranties.manage');
+  const order = await Order.findOne({ _id: orderId, ...(!staff ? { userId: req.account._id } : {}), status: 'delivered' });
   if (!order) {
     return res.status(400).json({ message: 'Không tìm thấy đơn hàng đã giao thành công để yêu cầu bảo hành' });
   }
+  if (staff && !inScope(req, order)) return res.status(403).json({ message: 'Đơn hàng thuộc chi nhánh khác' });
   const item = order.items.find((i) => i.productId.toString() === productId);
   if (!item) {
     return res.status(400).json({ message: 'Sản phẩm này không có trong đơn hàng đã chọn' });
@@ -68,7 +72,7 @@ const createWarrantyRequest = asyncHandler(async (req, res) => {
   const product = await Product.findById(productId);
   if (!product) return res.status(404).json({ message: 'Không tìm thấy sản phẩm' });
   // 1 sản phẩm của 1 đơn chỉ có 1 phiếu đang xử lý: trước đây gửi lại nhiều lần tạo nhiều phiếu trùng
-  const open = await Warranty.findOne({ orderId, productId, userId: req.account._id, status: { $nin: FINISHED } });
+  const open = await Warranty.findOne({ orderId, productId, status: { $nin: FINISHED } });
   if (open) return res.status(409).json({ message: `Sản phẩm này đang có phiếu bảo hành ${open.ticketCode} chưa xử lý xong` });
   const deliveredEntry = [...order.statusHistory].reverse().find((h) => h.status === 'delivered');
   const deliveredAt = deliveredEntry?.changedAt || order.createdAt;
@@ -83,7 +87,9 @@ const createWarrantyRequest = asyncHandler(async (req, res) => {
 
   const warranty = await Warranty.create({
     ticketCode: generateTicketCode(),
-    userId: req.account._id,
+    userId: order.userId,
+    customerName: order.deliveryAddress?.fullName,
+    customerPhone: order.deliveryAddress?.phone,
     orderId,
     productId,
     productName: item.name,
@@ -139,7 +145,7 @@ const trackWarranty = asyncHandler(async (req, res) => {
 const submitWarrantyFeedback = asyncHandler(async (req, res) => {
   const warranty = await Warranty.findById(req.params.id);
   if (!warranty) return res.status(404).json({ message: 'Không tìm thấy phiếu bảo hành' });
-  if (warranty.userId.toString() !== req.account._id.toString()) {
+  if (String(warranty.userId) !== String(req.account._id)) {
     return res.status(403).json({ message: 'Không có quyền thao tác' });
   }
   // Chỉ đánh giá được khi phiếu đã xử lý xong (trước đây đánh giá được cả khi máy còn đang sửa); 1 – 5 sao
@@ -185,7 +191,7 @@ const updateWarrantyStatus = asyncHandler(async (req, res) => {
   warranty.statusHistory.push({ status, note, changedBy: req.account._id });
   await warranty.save();
 
-  await Notification.create({
+  if (warranty.userId) await Notification.create({
     userId: warranty.userId,
     type: 'warranty',
     title: 'Cập nhật bảo hành',
@@ -229,7 +235,7 @@ const updateWarranty = asyncHandler(async (req, res) => {
   await warranty.save();
 
   if (statusChanged) {
-    await Notification.create({
+    if (warranty.userId) await Notification.create({
       userId: warranty.userId,
       type: 'warranty',
       title: 'Cập nhật bảo hành',

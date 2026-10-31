@@ -7,6 +7,7 @@ export const PAGE_PERMISSIONS = {
   '/admin/products': 'products.manage',
   '/admin/inventory': 'inventory.manage',
   '/admin/orders': 'orders.manage',
+  '/admin/pos': 'orders.pos',
   '/admin/warranties': 'warranties.manage',
   '/admin/customers': 'customers.view',
   '/admin/vouchers': 'vouchers.view',

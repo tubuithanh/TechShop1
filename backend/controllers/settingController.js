@@ -26,6 +26,10 @@ const getSettings = asyncHandler(async (req, res) => {
 
 // @route PUT /api/settings - chỉ admin (không cho staff vì đây là cấu hình toàn hệ thống)
 const updateSettings = asyncHandler(async (req, res) => {
+  if (req.body.shippingVatRate !== undefined && (typeof req.body.shippingVatRate !== 'number' || !Number.isFinite(req.body.shippingVatRate) || req.body.shippingVatRate<0 || req.body.shippingVatRate>100 || Math.abs(req.body.shippingVatRate*100-Math.round(req.body.shippingVatRate*100))>1e-8)) return res.status(400).json({ message:'VAT vận chuyển phải từ 0–100%, tối đa 2 chữ số thập phân' });
+  if (req.body.vatRate !== undefined && (typeof req.body.vatRate !== 'number' || !Number.isFinite(req.body.vatRate) || req.body.vatRate < 0 || req.body.vatRate > 100 || Math.abs(req.body.vatRate * 100 - Math.round(req.body.vatRate * 100)) > 1e-8)) {
+    return res.status(400).json({ message: 'VAT phải từ 0 đến 100%, tối đa 2 chữ số thập phân' });
+  }
   const settings = await getOrCreateSettings();
   // rateLimitEnabled / rateLimits đổi riêng qua /api/settings/security, không nhận ở đây
   const { _id, createdAt, updatedAt, __v, socialLinks, seo, theme, footer, rateLimitEnabled, rateLimits, ...allowedFields } = req.body;

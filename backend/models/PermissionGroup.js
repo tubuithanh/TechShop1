@@ -10,6 +10,7 @@ const PERMISSIONS = [
   { key: 'collections.manage', label: 'Quản lý bộ sưu tập (thêm/sửa)' },
   { key: 'inventory.manage', label: 'Quản lý tồn kho' },
   { key: 'orders.manage', label: 'Quản lý đơn hàng' },
+  { key: 'orders.pos', label: 'Bán hàng tại quầy' },
   { key: 'vouchers.view', label: 'Xem danh sách khuyến mãi' },
   { key: 'reviews.manage', label: 'Quản lý đánh giá' },
   { key: 'warranties.manage', label: 'Quản lý bảo hành' },
