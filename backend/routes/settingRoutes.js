@@ -1,6 +1,14 @@
 const express = require('express');
 const router = express.Router();
-const { getSettings, updateSettings, getSecuritySettings, updateSecuritySettings } = require('../controllers/settingController');
+const {
+  getSettings,
+  updateSettings,
+  getSecuritySettings,
+  updateSecuritySettings,
+  getLoyaltySettings,
+  previewLoyaltyTiers,
+  updateLoyaltySettings
+} = require('../controllers/settingController');
 const {
   getMailConfig,
   updateMailConfig,
@@ -46,6 +54,10 @@ router.delete('/themes/:id', protect, authorize('admin'), deleteThemeTemplate);
 // Bảo mật: bật/tắt chống lạm dụng & tấn công dồn dập - CHỈ admin
 router.get('/security', protect, authorize('admin'), getSecuritySettings);
 router.put('/security', protect, authorize('admin'), updateSecuritySettings);
+
+router.get('/loyalty', protect, authorize('admin'), getLoyaltySettings);
+router.put('/loyalty', protect, authorize('admin'), updateLoyaltySettings);
+router.post('/loyalty/preview', protect, authorize('admin'), previewLoyaltyTiers);
 
 router.get('/', getSettings);
 router.put('/', protect, authorize('admin'), updateSettings);

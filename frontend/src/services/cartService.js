@@ -5,6 +5,11 @@ export const cartService = {
     const { data } = await api.get('/cart');
     return data.data;
   },
+  // Chi nhánh nào giao đủ cả giỏ hàng (đủ hàng xếp trước)
+  async getStores() {
+    const { data } = await api.get('/cart/stores');
+    return data.data;
+  },
   async addItem(payload) {
     // payload: { productId, quantity, storeId }
     const { data } = await api.post('/cart/items', payload);

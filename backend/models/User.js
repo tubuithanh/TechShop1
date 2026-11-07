@@ -42,6 +42,8 @@ const userSchema = new mongoose.Schema(
     tokenVersion: { type: Number, default: 0 },
     isEmailVerified: { type: Boolean, default: false },
     termsAcceptedAt: { type: Date, default: null },
+    // Điểm tích lũy (utils/loyalty.js): cộng khi đơn giao thành công, trừ khi đơn đã giao bị trả hàng
+    loyaltyPoints: { type: Number, default: 0, min: 0 },
     lastLoginAt: Date
   },
   { timestamps: { createdAt: 'createdAt', updatedAt: false }, collection: 'users' }

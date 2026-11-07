@@ -97,10 +97,15 @@ export default function AdminArticlesPage() {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (editingId) {
-      await postService.update(editingId, form);
-    } else {
-      await postService.create(form);
+    try {
+      if (editingId) {
+        await postService.update(editingId, form);
+      } else {
+        await postService.create(form);
+      }
+    } catch (err) {
+      alert(err.response?.data?.message || 'Không lưu được bài viết');
+      return;
     }
     setShowForm(false);
     setForm(emptyForm);
@@ -123,7 +128,11 @@ export default function AdminArticlesPage() {
 
   const handleDelete = async (id) => {
     if (!confirm('Xóa bài viết này?')) return;
-    await postService.remove(id);
+    try {
+      await postService.remove(id);
+    } catch (err) {
+      setNotice({ variant: 'danger', text: err.response?.data?.message || 'Xóa thất bại' });
+    }
     load();
   };
 

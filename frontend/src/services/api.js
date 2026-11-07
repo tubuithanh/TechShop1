@@ -56,7 +56,8 @@ api.interceptors.response.use(
         pendingQueue.forEach((p) => p.reject(refreshErr));
         pendingQueue = [];
         setAccessToken(null);
-        window.location.href = '/login';
+        const here = window.location.pathname + window.location.search;
+        window.location.href = here.startsWith('/login') ? '/login' : `/login?from=${encodeURIComponent(here)}`;
         return Promise.reject(refreshErr);
       } finally {
         isRefreshing = false;

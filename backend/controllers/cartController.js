@@ -72,6 +72,26 @@ const getCart = asyncHandler(async (req, res) => {
   res.json({ data: await buildCartResponse(cart) });
 });
 
+// @route GET /api/cart/stores - chi nhánh nào giao đủ CẢ giỏ hàng (1 đơn chỉ lấy hàng từ 1 chi nhánh).
+// Trước đây trang thanh toán luôn chọn sẵn chi nhánh đầu tiên; chi nhánh đó thiếu hàng thì khách chỉ biết khi
+// bấm "Đặt hàng" và bị từ chối. Trả về các chi nhánh đủ hàng trước, mỗi chi nhánh kèm danh sách sản phẩm thiếu.
+const getCartStores = asyncHandler(async (req, res) => {
+  const cart = await getOrCreateCart(req.account._id);
+  const stores = await Store.find({ isActive: { $ne: false } }).select('name city address').sort({ name: 1 });
+  const inventories = cart.items.length
+    ? await StoreInventory.find({ variantId: { $in: cart.items.map((i) => i.variantId) }, storeId: { $in: stores.map((s) => s._id) } }).select('storeId variantId stock')
+    : [];
+  const stockOf = new Map(inventories.map((inv) => [`${inv.storeId}_${inv.variantId}`, inv.stock]));
+  const data = stores.map((s) => {
+    const missing = cart.items
+      .filter((item) => (stockOf.get(`${s._id}_${item.variantId}`) || 0) < item.quantity)
+      .map((item) => [item.name, item.variantLabel].filter(Boolean).join(' - '));
+    return { _id: s._id, name: s.name, city: s.city, address: s.address, enough: missing.length === 0, missing };
+  });
+  data.sort((a, b) => Number(b.enough) - Number(a.enough));
+  res.json({ data });
+});
+
 const addItem = asyncHandler(async (req, res) => {
   const { productId, variantId, quantity = 1, storeId } = req.body;
   const qty = Number(quantity);
@@ -150,4 +170,6 @@ const clearCart = asyncHandler(async (req, res) => {
   res.json({ data: await buildCartResponse(cart) });
 });
 
-module.exports = { getCart, addItem, updateItem, removeItem, clearCart };
+module.exports = {
+  getCartStores,
+  getCart, addItem, updateItem, removeItem, clearCart };

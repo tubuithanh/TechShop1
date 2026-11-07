@@ -2,13 +2,14 @@ import { useEffect, useMemo, useState } from 'react';
 import { Card, Row, Col, Form, Button, Alert, InputGroup, Nav, Badge, Modal, Spinner } from 'react-bootstrap';
 import {
   Gear, TelephoneFill, GridFill, Truck, Search, Tools,
-  Facebook, Chat, Youtube, Instagram, ExclamationTriangleFill, ArrowCounterclockwise, Image, EnvelopeFill, JournalText, CreditCard2FrontFill, PaletteFill, ShieldLockFill, LayoutTextWindowReverse, Wallet2
+  Facebook, Chat, Youtube, Instagram, ExclamationTriangleFill, ArrowCounterclockwise, Image, EnvelopeFill, JournalText, CreditCard2FrontFill, PaletteFill, ShieldLockFill, LayoutTextWindowReverse, Wallet2, AwardFill
 } from 'react-bootstrap-icons';
 import MailSettingsPanel from '../../components/admin/MailSettingsPanel';
 import VnpaySettingsPanel from '../../components/admin/VnpaySettingsPanel';
 import MomoSettingsPanel from '../../components/admin/MomoSettingsPanel';
 import ThemeSettingsPanel from '../../components/admin/ThemeSettingsPanel';
 import SecuritySettingsPanel from '../../components/admin/SecuritySettingsPanel';
+import LoyaltySettingsPanel from '../../components/admin/LoyaltySettingsPanel';
 import FooterSettingsPanel from '../../components/admin/FooterSettingsPanel';
 import { settingService } from '../../services/settingService';
 import { normalizeFooter, fillFooterText } from '../../utils/footer';
@@ -21,6 +22,7 @@ const TABS = [
   { key: 'theme', label: 'Màu sắc giao diện', icon: PaletteFill },
   { key: 'footer', label: 'Chân trang (Footer)', icon: LayoutTextWindowReverse },
   { key: 'shipping', label: 'Vận chuyển', icon: Truck },
+  { key: 'loyalty', label: 'Hạng thành viên', icon: AwardFill },
   { key: 'seo', label: 'SEO', icon: Search },
   { key: 'maintenance', label: 'Bảo trì', icon: Tools },
   { key: 'security', label: 'Bảo mật', icon: ShieldLockFill },
@@ -424,6 +426,8 @@ export default function AdminSettingsPage() {
 
                 {activeTab === 'security' && <SecuritySettingsPanel />}
 
+                {activeTab === 'loyalty' && <LoyaltySettingsPanel />}
+
                 {activeTab === 'footer' && (
                   <FooterSettingsPanel footer={form.footer} siteName={form.siteName} onChange={(v) => setField('footer', v)} />
                 )}
@@ -493,7 +497,7 @@ export default function AdminSettingsPage() {
               </Card.Body>
             </Card>
 
-            <div className={`d-flex gap-2 mt-3 ${['email', 'payment', 'momo', 'security'].includes(activeTab) ? 'd-none' : ''}`}>
+            <div className={`d-flex gap-2 mt-3 ${['email', 'payment', 'momo', 'security', 'loyalty'].includes(activeTab) ? 'd-none' : ''}`}>
               <Button type="submit" variant="primary" disabled={saving || !isDirty}>
                 {saving ? 'Đang lưu...' : 'Lưu cấu hình'}
               </Button>

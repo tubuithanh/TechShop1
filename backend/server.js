@@ -24,6 +24,11 @@ const dbReady = connectDB().then(async () => {
     .migrateUserEmails()
     .then((r) => (r.droppedOldIndex || r.clearedPlaceholders) && console.log(`[Users] Đã xóa email tạm của ${r.clearedPlaceholders} tài khoản Zalo`))
     .catch((err) => console.error('[Users] Lỗi chuyển đổi email:', err.message));
+  // Điểm thành viên: cộng bù cho các đơn đã giao trước khi có tính năng tích điểm (chỉ lần đầu)
+  require('./utils/migrateLoyalty')
+    .migrateLoyalty()
+    .then((r) => r.orders && console.log(`[Loyalty] Đã cộng bù ${r.points} điểm cho ${r.orders} đơn đã giao`))
+    .catch((err) => console.error('[Loyalty] Lỗi cộng bù điểm:', err.message));
 });
 
 const server = http.createServer(app);

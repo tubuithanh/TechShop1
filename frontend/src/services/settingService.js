@@ -27,6 +27,19 @@ export const settingService = {
     const { data } = await api.put('/settings/security', payload);
     return data;
   },
+  // Hạng thành viên: bật/tắt tích điểm, tỷ lệ quy đổi, danh sách hạng (chỉ admin)
+  async getLoyaltySettings() {
+    const { data } = await api.get('/settings/loyalty');
+    return data.data;
+  },
+  async updateLoyaltySettings(payload) {
+    const { data } = await api.put('/settings/loyalty', payload);
+    return data;
+  },
+  async previewLoyaltyTiers(tiers) {
+    const { data } = await api.post('/settings/loyalty/preview', { tiers });
+    return data.data;
+  },
   // Template màu sắc giao diện (chỉ admin)
   async getThemeTemplates() {
     const { data } = await api.get('/settings/themes');

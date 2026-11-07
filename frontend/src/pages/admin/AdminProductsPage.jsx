@@ -214,12 +214,20 @@ export default function AdminProductsPage() {
 
   const handleDelete = async (id) => {
     if (!confirm('Xóa (ẩn) sản phẩm này khỏi cửa hàng?')) return;
-    await api.delete(`/products/${id}`);
+    try {
+      await api.delete(`/products/${id}`);
+    } catch (err) {
+      alert(err.response?.data?.message || 'Không xóa được sản phẩm');
+    }
     loadProducts();
   };
 
   const handleRestore = async (id) => {
-    await api.put(`/products/${id}`, { isActive: true });
+    try {
+      await api.put(`/products/${id}`, { isActive: true });
+    } catch (err) {
+      alert(err.response?.data?.message || 'Không khôi phục được sản phẩm');
+    }
     loadProducts();
   };
 

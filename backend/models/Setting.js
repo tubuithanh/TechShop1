@@ -29,6 +29,16 @@ const settingSchema = new mongoose.Schema(
     // Giao thất bại (khách hẹn lại, không liên lạc được) quá số lần này thì đơn chuyển sang trả hàng
     maxDeliveryAttempts: { type: Number, default: 3, min: 1, max: 10 },
 
+    // Tích điểm & hạng thành viên (utils/loyalty.js) - đổi qua /api/settings/loyalty (có kiểm tra), không qua PUT /settings
+    loyalty: {
+      enabled: { type: Boolean, default: true },
+      pointValue: { type: Number, default: 10000 }, // số tiền hàng cho 1 điểm
+      tiers: {
+        type: [{ _id: false, key: String, name: String, minPoints: Number, color: String }],
+        default: () => require('../utils/loyalty').DEFAULT_TIERS.map((t) => ({ ...t }))
+      }
+    },
+
     // Số ngày lưu nhật ký thao tác: 0 = không ghi nhật ký; N = chỉ giữ N ngày gần nhất (cũ hơn tự xóa)
     auditLogRetentionDays: { type: Number, default: 30, min: 0, max: 3650 },
 

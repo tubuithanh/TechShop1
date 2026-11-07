@@ -3,6 +3,10 @@ const { MongoMemoryReplSet } = require('mongodb-memory-server');
 
 let mongoServer;
 
+// Nhiều test gửi hàng chục request liên tiếp (đặt hàng -> giao -> trả...); mặc định 5 giây của Jest đôi khi không đủ
+// khi máy đang bận (build, trình duyệt...) và làm test lỗi "Exceeded timeout" dù logic đúng
+jest.setTimeout(30000);
+
 // Chạy trước toàn bộ test suite: khởi tạo MongoDB in-memory (không cần cài MongoDB thật)
 beforeAll(async () => {
   process.env.JWT_ACCESS_SECRET = 'test_access_secret';

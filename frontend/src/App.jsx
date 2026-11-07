@@ -34,6 +34,7 @@ import AccountLayout from './pages/account/AccountLayout';
 import ProfilePage from './pages/account/ProfilePage';
 import AddressBookPage from './pages/account/AddressBookPage';
 import WishlistPage from './pages/account/WishlistPage';
+import LoyaltyPage from './pages/account/LoyaltyPage';
 import MyOrdersPage from './pages/MyOrdersPage';
 import MyWarrantiesPage from './pages/MyWarrantiesPage';
 import NotificationsPage from './pages/account/NotificationsPage';
@@ -143,7 +144,7 @@ export default function App() {
                   path="/account"
                   element={
                     <StorefrontLayout>
-                      <PrivateRoute>
+                      <PrivateRoute roles={['customer']}>
                         <AccountLayout />
                       </PrivateRoute>
                     </StorefrontLayout>
@@ -152,6 +153,7 @@ export default function App() {
                   <Route path="profile" element={<ProfilePage />} />
                   <Route path="addresses" element={<AddressBookPage />} />
                   <Route path="wishlist" element={<WishlistPage />} />
+                  <Route path="loyalty" element={<LoyaltyPage />} />
                   <Route path="orders" element={<MyOrdersPage />} />
                   <Route path="warranties" element={<MyWarrantiesPage />} />
                   <Route path="notifications" element={<NotificationsPage />} />

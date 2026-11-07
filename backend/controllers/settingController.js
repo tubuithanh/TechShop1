@@ -28,7 +28,8 @@ const getSettings = asyncHandler(async (req, res) => {
 const updateSettings = asyncHandler(async (req, res) => {
   const settings = await getOrCreateSettings();
   // rateLimitEnabled / rateLimits đổi riêng qua /api/settings/security, không nhận ở đây
-  const { _id, createdAt, updatedAt, __v, socialLinks, seo, theme, footer, rateLimitEnabled, rateLimits, ...allowedFields } = req.body;
+  // loyalty đổi riêng qua /api/settings/loyalty (có kiểm tra ngưỡng / màu), không nhận ở đây
+  const { _id, createdAt, updatedAt, __v, socialLinks, seo, theme, footer, rateLimitEnabled, rateLimits, loyalty, ...allowedFields } = req.body;
   // Chân trang: kiểm tra đường dẫn / độ dài trước khi ghi
   let footerValue = null;
   if (footer !== undefined) {
@@ -113,4 +114,67 @@ const updateSecuritySettings = asyncHandler(async (req, res) => {
   res.json({ message, data: securityView(setting) });
 });
 
-module.exports = { getSettings, updateSettings, getSecuritySettings, updateSecuritySettings };
+// ---------- Hạng thành viên ----------
+const User = require('../models/User');
+const { effectiveConfig, parseLoyaltyConfig, tierKeyExpr, MIN_TIERS, MAX_TIERS } = require('../utils/loyalty');
+
+// Số khách ở từng hạng theo cấu hình hiện tại (và theo bộ hạng mới nếu đang xem trước), kèm số khách đổi hạng
+async function tierStats(currentTiers, nextTiers = currentTiers) {
+  const rows = await User.aggregate([
+    { $group: { _id: { from: tierKeyExpr(currentTiers), to: tierKeyExpr(nextTiers) }, count: { $sum: 1 } } }
+  ]);
+  const count = (tiers, side) => tiers.map((t) => ({ key: t.key, name: t.name, color: t.color, count: rows.filter((r) => r._id[side] === t.key).reduce((s, r) => s + r.count, 0) }));
+  // Lên / xuống hạng: so vị trí của hạng cũ và hạng mới (thấp -> cao)
+  const rankOld = new Map(currentTiers.map((t, i) => [t.key, i]));
+  const rankNew = new Map(nextTiers.map((t, i) => [t.key, i]));
+  let up = 0;
+  let down = 0;
+  for (const r of rows) {
+    const a = rankOld.get(r._id.from);
+    const b = rankNew.get(r._id.to);
+    if (r._id.from === r._id.to && a === b) continue;
+    if (b > a) up += r.count;
+    else if (b < a) down += r.count;
+  }
+  return { current: count(currentTiers, 'from'), next: count(nextTiers, 'to'), up, down, total: rows.reduce((s, r) => s + r.count, 0) };
+}
+
+const loyaltyView = async (config) => ({ ...config, minTiers: MIN_TIERS, maxTiers: MAX_TIERS, stats: (await tierStats(config.tiers)).current });
+
+// @route GET /api/settings/loyalty - chỉ admin: cấu hình + số khách mỗi hạng
+const getLoyaltySettings = asyncHandler(async (req, res) => {
+  const settings = await getOrCreateSettings();
+  res.json({ data: await loyaltyView(effectiveConfig(settings.loyalty)) });
+});
+
+// @route POST /api/settings/loyalty/preview - xem trước bộ hạng mới: bao nhiêu khách lên / xuống hạng (không lưu)
+const previewLoyaltyTiers = asyncHandler(async (req, res) => {
+  const settings = await getOrCreateSettings();
+  const current = effectiveConfig(settings.loyalty);
+  const parsed = parseLoyaltyConfig({ tiers: req.body?.tiers }, current);
+  if (parsed.error) return res.status(400).json({ message: parsed.error });
+  res.json({ data: await tierStats(current.tiers, parsed.config.tiers) });
+});
+
+// @route PUT /api/settings/loyalty - chỉ admin. Nhận { enabled?, pointValue?, tiers? } (gửi phần nào đổi phần đó)
+const updateLoyaltySettings = asyncHandler(async (req, res) => {
+  const settings = await getOrCreateSettings();
+  const parsed = parseLoyaltyConfig(req.body, effectiveConfig(settings.loyalty));
+  if (parsed.error) return res.status(400).json({ message: parsed.error });
+  await Setting.updateOne({ _id: settings._id }, { $set: { loyalty: parsed.config } });
+  let message = 'Đã lưu cấu hình hạng thành viên';
+  if (req.body.enabled !== undefined && Object.keys(req.body).length === 1) {
+    message = req.body.enabled ? 'Đã BẬT tích điểm thành viên' : 'Đã TẮT tích điểm thành viên (điểm đã có được giữ nguyên)';
+  }
+  res.json({ message, data: await loyaltyView(parsed.config) });
+});
+
+module.exports = {
+  getSettings,
+  updateSettings,
+  getSecuritySettings,
+  updateSecuritySettings,
+  getLoyaltySettings,
+  previewLoyaltyTiers,
+  updateLoyaltySettings
+};

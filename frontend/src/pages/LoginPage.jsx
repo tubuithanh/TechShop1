@@ -20,6 +20,11 @@ export default function LoginPage() {
   const [form, setForm] = useState({ email: location.state?.email || '', password: '' });
   const zaloError = ZALO_ERROR_MESSAGES[searchParams.get('error')];
   const zaloReason = location.state?.zaloReason;
+  // Trang cần quay lại sau khi đăng nhập (do PrivateRoute / phiên hết hạn chuyển tới). Chỉ nhận đường dẫn nội bộ
+  // "/..." (không nhận "//site-khac" hay "http..." để không bị lợi dụng chuyển hướng ra ngoài)
+  const fromPath = location.state?.from || searchParams.get('from') || '';
+  const isInternal = fromPath.startsWith('/') && !fromPath.startsWith('//') && !fromPath.startsWith('/\\');
+  const returnPath = isInternal && !fromPath.startsWith('/login') ? fromPath : '/';
   const [error, setError] = useState(zaloError ? `${zaloError}${zaloReason ? ` - Chi tiết: ${zaloReason}` : ''}` : '');
   const [loading, setLoading] = useState(false);
 
@@ -36,7 +41,7 @@ export default function LoginPage() {
     setLoading(true);
     try {
       await login(form);
-      navigate('/');
+      navigate(returnPath, { replace: true });
     } catch (err) {
       setError(err.response?.data?.message || 'Đăng nhập thất bại');
     } finally {

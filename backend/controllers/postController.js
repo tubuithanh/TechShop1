@@ -5,12 +5,13 @@ const asyncHandler = require('../utils/asyncHandler');
 const { searchFilter } = require('../utils/search');
 
 const getPosts = asyncHandler(async (req, res) => {
-  const { category, keyword, limit = 12 } = req.query;
+  const { category, keyword } = req.query;
+  const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 12, 1), 50); // trước đây limit tùy ý (VD 100000)
   const filter = { isPublished: true };
   if (category) filter.category = category;
   Object.assign(filter, searchFilter(keyword)); // tìm không dấu theo tiêu đề, mô tả
 
-  const posts = await Post.find(filter).sort({ createdAt: -1 }).limit(Number(limit)).select('-content -comments');
+  const posts = await Post.find(filter).sort({ createdAt: -1 }).limit(limit).select('-content -comments');
   res.json({ data: posts });
 });
 
@@ -26,14 +27,17 @@ const getPostBySlug = asyncHandler(async (req, res) => {
 
 // @route POST /api/posts/:id/comments - bình luận bài viết (nhúng trong post.comments)
 const addComment = asyncHandler(async (req, res) => {
-  const post = await Post.findById(req.params.id);
+  // Trước đây nhận bình luận rỗng / dài tùy ý, cả vào bài chưa đăng; mã bài sai thành lỗi 500
+  const message = typeof req.body.message === 'string' ? req.body.message.trim() : '';
+  if (!message || message.length > 1000) return res.status(400).json({ message: 'Bình luận từ 1 đến 1000 ký tự' });
+  const post = mongoose.isValidObjectId(req.params.id) ? await Post.findOne({ _id: req.params.id, isPublished: true }) : null;
   if (!post) return res.status(404).json({ message: 'Không tìm thấy bài viết' });
 
   post.comments.push({
     userId: req.account._id,
     displayName: req.account.displayName || req.account.name,
     photoURL: req.account.avatar,
-    message: req.body.message
+    message
   });
   await post.save();
   res.status(201).json({ data: post.comments[post.comments.length - 1] });
@@ -58,6 +62,7 @@ const createPost = asyncHandler(async (req, res) => {
   // Chỉ nhận các trường nội dung (giống updatePost) - trước đây { ...req.body } cho phép tự đặt lượt xem,
   // chèn bình luận giả hay ngày đăng
   const { title, category, shortDescription, content, featuredImage, relatedProductIds, isPublished, isFeatured } = req.body;
+  if (typeof title !== 'string' || !title.trim() || title.trim().length > 200) return res.status(400).json({ message: 'Tiêu đề từ 1 đến 200 ký tự' });
   const slug = makeSlug(title) + '-' + Date.now().toString().slice(-5);
   const post = await Post.create({
     title, category, shortDescription, content, featuredImage, relatedProductIds, isPublished, isFeatured,
@@ -81,6 +86,9 @@ const updatePost = asyncHandler(async (req, res) => {
   if (relatedProductIds !== undefined) post.relatedProductIds = relatedProductIds;
   if (isPublished !== undefined) post.isPublished = isPublished;
   if (isFeatured !== undefined) post.isFeatured = isFeatured;
+  if (title !== undefined && (typeof title !== 'string' || !title.trim() || title.trim().length > 200)) {
+    return res.status(400).json({ message: 'Tiêu đề từ 1 đến 200 ký tự' });
+  }
   if (title !== undefined && title !== post.title) {
     post.title = title;
     // Đổi tiêu đề thì tạo lại slug (URL bài viết) để khớp tiêu đề mới - trước đây title đổi nhưng

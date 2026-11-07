@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const {
+  getLoyalty,
   toggleWishlist,
   getWishlist,
   updateProfile,
@@ -14,13 +15,16 @@ const {
 const { protect, authorize, can } = require('../middlewares/authMiddleware');
 
 router.use(protect);
-router.get('/wishlist', getWishlist);
-router.post('/wishlist/:productId', toggleWishlist);
-router.put('/profile', updateProfile);
-router.post('/addresses', addAddress);
-router.put('/addresses/:addressId', updateAddress);
-router.put('/addresses/:addressId/default', setDefaultAddress);
-router.delete('/addresses/:addressId', deleteAddress);
+// Chức năng của khách hàng: tài khoản quản trị gọi vào trước đây gây lỗi 500 (không có bản ghi User)
+const customer = authorize('customer');
+router.get('/loyalty', customer, getLoyalty);
+router.get('/wishlist', customer, getWishlist);
+router.post('/wishlist/:productId', customer, toggleWishlist);
+router.put('/profile', customer, updateProfile);
+router.post('/addresses', customer, addAddress);
+router.put('/addresses/:addressId', customer, updateAddress);
+router.put('/addresses/:addressId/default', customer, setDefaultAddress);
+router.delete('/addresses/:addressId', customer, deleteAddress);
 
 // Admin - quản lý khách hàng (mục 1.2.3)
 router.get('/admin/all', can('customers.view'), getAllCustomers);

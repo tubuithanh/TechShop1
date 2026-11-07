@@ -12,18 +12,39 @@ export default function ComparePage() {
   const [allProducts, setAllProducts] = useState([]);
   const [selectedIds, setSelectedIds] = useState([]);
   const [compareResult, setCompareResult] = useState([]);
+  // Tìm theo tên (API tìm không dấu): trước đây chỉ chọn được trong 50 sản phẩm mới nhất
+  const [keyword, setKeyword] = useState('');
+  const [selectedNames, setSelectedNames] = useState({}); // giữ tên sản phẩm đã chọn khi đổi từ khóa
+  const [error, setError] = useState('');
 
   useEffect(() => {
-    productService.getProducts({ limit: 50 }).then((res) => setAllProducts(res.data));
-  }, []);
+    let ignore = false;
+    const timer = setTimeout(() => {
+      productService
+        .getProducts({ keyword, limit: 24 })
+        .then((res) => !ignore && setAllProducts(res.data))
+        .catch(() => !ignore && setError('Không tải được danh sách sản phẩm'));
+    }, 300);
+    return () => {
+      ignore = true;
+      clearTimeout(timer);
+    };
+  }, [keyword]);
 
-  const toggleSelect = (id) => {
-    setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id].slice(0, 4)));
+  const toggleSelect = (p) => {
+    setSelectedIds((prev) => (prev.includes(p._id) ? prev.filter((x) => x !== p._id) : [...prev, p._id].slice(0, 4)));
+    setSelectedNames((prev) => ({ ...prev, [p._id]: p.title }));
   };
 
   const handleCompare = async () => {
-    const result = await productService.compare(selectedIds);
-    setCompareResult(result);
+    setError('');
+    try {
+      // Cột theo đúng thứ tự khách chọn (API trả theo thứ tự trong cơ sở dữ liệu)
+      const result = await productService.compare(selectedIds);
+      setCompareResult(selectedIds.map((id) => result.find((p) => p._id === id)).filter(Boolean));
+    } catch (err) {
+      setError(err.response?.data?.message || 'Không so sánh được, vui lòng thử lại');
+    }
   };
 
   const compareGroups = buildCompareGroups(compareResult);
@@ -33,6 +54,23 @@ export default function ComparePage() {
       <h1 className="fs-3 fw-bold mb-4">So sánh sản phẩm</h1>
       <p className="small text-muted mb-3">Chọn tối đa 4 sản phẩm để so sánh song song thông số kỹ thuật</p>
 
+      <Form.Control
+        value={keyword}
+        onChange={(e) => setKeyword(e.target.value)}
+        placeholder="Tìm sản phẩm để thêm vào so sánh..."
+        className="mb-2"
+        style={{ maxWidth: '24rem' }}
+      />
+      {selectedIds.length > 0 && (
+        <div className="small mb-3">
+          Đã chọn:{' '}
+          {selectedIds.map((id) => (
+            <Button key={id} size="sm" variant="outline-primary" className="me-1 mb-1 py-0" onClick={() => toggleSelect({ _id: id })}>
+              {selectedNames[id]} ✕
+            </Button>
+          ))}
+        </div>
+      )}
       <Row className="g-3 mb-4">
         {allProducts.map((p) => (
           <Col key={p._id} xs={6} md={3}>
@@ -42,7 +80,7 @@ export default function ComparePage() {
               className={`border rounded p-2 small ${selectedIds.includes(p._id) ? 'border-primary bg-primary bg-opacity-10' : ''}`}
               label={p.title}
               checked={selectedIds.includes(p._id)}
-              onChange={() => toggleSelect(p._id)}
+              onChange={() => toggleSelect(p)}
             />
           </Col>
         ))}
@@ -51,6 +89,7 @@ export default function ComparePage() {
       <Button variant="primary" disabled={selectedIds.length < 2} className="mb-4" onClick={handleCompare}>
         So sánh ({selectedIds.length})
       </Button>
+      {error && <div className="alert alert-warning small py-2">{error}</div>}
 
       {compareResult.length > 0 && (
         <div className="table-responsive">

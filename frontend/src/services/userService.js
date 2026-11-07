@@ -1,6 +1,10 @@
 import api from './api';
 
 export const userService = {
+  async getLoyalty() {
+    const { data } = await api.get('/users/loyalty');
+    return data.data;
+  },
   async getWishlist() {
     const { data } = await api.get('/users/wishlist');
     return data.data;

@@ -51,6 +51,8 @@ const orderSchema = new mongoose.Schema(
     discountAmount: { type: Number, default: 0 },
     voucherCode: { type: String, default: null },
     grandTotal: { type: Number, required: true },
+    // Số điểm thành viên đã cộng cho đơn này khi giao thành công (để trừ lại đúng số đó nếu trả hàng)
+    loyaltyPoints: { type: Number, default: 0 },
     paymentStatus: { type: String, enum: ['pending', 'paid', 'failed', 'refunded'], default: 'pending' },
     // Thông tin giao dịch thanh toán online (VNPay): mã giao dịch lần thử gần nhất + kết quả VNPay trả về
     paymentInfo: {

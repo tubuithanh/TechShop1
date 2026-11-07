@@ -9,26 +9,30 @@ export function CartProvider({ children }) {
   const [cart, setCart] = useState({ items: [] });
   const [loading, setLoading] = useState(false);
 
+  // Chỉ tài khoản khách hàng có giỏ hàng (API giỏ hàng từ chối nhân viên / admin)
+  const customerId = user?.role === 'customer' ? user._id : null;
   const refreshCart = useCallback(async () => {
-    if (!user) return;
+    if (!customerId) return;
     setLoading(true);
     try {
       const data = await cartService.getCart();
       setCart(data);
+    } catch {
+      setCart({ items: [] });
     } finally {
       setLoading(false);
     }
-  }, [user]);
+  }, [customerId]);
 
   // Nạp lại giỏ hàng khi đăng nhập; xóa giỏ hàng khỏi state khi đăng xuất
   // để tránh hiện số lượng giỏ hàng của người dùng trước đó.
   useEffect(() => {
-    if (user) {
+    if (customerId) {
       refreshCart();
     } else {
       setCart({ items: [] });
     }
-  }, [user, refreshCart]);
+  }, [customerId, refreshCart]);
 
   // storeId: cửa hàng khách chọn để mua (mô hình multi-store) - có thể null nếu chưa chọn
   const addToCart = async (productId, variantId, quantity = 1, storeId = null) => {

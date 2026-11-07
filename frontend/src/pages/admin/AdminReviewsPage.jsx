@@ -26,14 +26,23 @@ export default function AdminReviewsPage() {
 
   const handleHide = async (id) => {
     if (!confirm('Ẩn đánh giá này khỏi trang sản phẩm?')) return;
-    await reviewService.hide(id);
+    try {
+      await reviewService.hide(id);
+    } catch (err) {
+      alert(err.response?.data?.message || 'Không ẩn được đánh giá');
+    }
     load();
   };
 
   const handleReply = async (id) => {
     const content = replyDrafts[id];
     if (!content?.trim()) return;
-    await reviewService.reply(id, content);
+    try {
+      await reviewService.reply(id, content);
+    } catch (err) {
+      alert(err.response?.data?.message || 'Không gửi được trả lời');
+      return;
+    }
     setReplyDrafts({ ...replyDrafts, [id]: '' });
     load();
   };

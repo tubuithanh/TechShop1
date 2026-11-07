@@ -38,12 +38,17 @@ export default function ProductListPage() {
   const [loading, setLoading] = useState(true);
   // Tổng số sản phẩm khớp bộ lọc (từ API) - không dùng products.length vì đó chỉ là số trên 1 trang
   const [total, setTotal] = useState(0);
-  const [sort, setSort] = useState(searchParams.get('sort') || 'newest');
+  // Trang kế tiếp (con trỏ do API trả về) - trước đây bỏ qua nextCursor nên chỉ xem được trang đầu dù tiêu đề báo tổng
+  const [nextCursor, setNextCursor] = useState(null);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [error, setError] = useState('');
   const { settings } = useSettings();
 
   const keyword = searchParams.get('keyword') || '';
   const categoryId = searchParams.get('categoryId') || '';
   const brandId = searchParams.get('brandId') || '';
+  // Sắp xếp cũng nằm trên URL (trước đây là state riêng, tải lại trang là mất)
+  const sort = searchParams.get('sort') || 'newest';
   // Khoảng giá đang lọc - lưu trên URL để tải lại trang / gửi link vẫn giữ bộ lọc
   const minPrice = searchParams.get('minPrice') || '';
   const maxPrice = searchParams.get('maxPrice') || '';
@@ -121,27 +126,39 @@ export default function ProductListPage() {
   };
 
   useEffect(() => {
-    productService.getCategories().then(setCategories);
+    productService.getCategories().then(setCategories).catch(() => setCategories([]));
   }, []);
+
+  const queryParams = {
+    keyword,
+    categoryId,
+    brandId,
+    sort,
+    limit: settings.productsPerPage,
+    ...(minPrice ? { minPrice } : {}),
+    ...(maxPrice ? { maxPrice } : {}),
+    ...(appliedSpecFilters ? { specFilters: appliedSpecFilters } : {})
+  };
 
   useEffect(() => {
     let ignore = false;
     setLoading(true);
+    setError('');
     productService
-      .getProducts({
-        keyword,
-        categoryId,
-        brandId,
-        sort,
-        limit: settings.productsPerPage,
-        ...(minPrice ? { minPrice } : {}),
-        ...(maxPrice ? { maxPrice } : {}),
-        ...(appliedSpecFilters ? { specFilters: appliedSpecFilters } : {})
-      })
+      .getProducts(queryParams)
       .then((res) => {
         if (!ignore) {
           setProducts(res.data);
           setTotal(res.total ?? res.data.length);
+          setNextCursor(res.nextCursor || null);
+        }
+      })
+      .catch(() => {
+        if (!ignore) {
+          setProducts([]);
+          setTotal(0);
+          setNextCursor(null);
+          setError('Không tải được danh sách sản phẩm, vui lòng thử lại');
         }
       })
       .finally(() => {
@@ -150,7 +167,21 @@ export default function ProductListPage() {
     return () => {
       ignore = true;
     };
-  }, [keyword, categoryId, brandId, sort, settings.productsPerPage, appliedSpecFilters, minPrice, maxPrice]);
+  }, [keyword, categoryId, brandId, sort, settings.productsPerPage, appliedSpecFilters, minPrice, maxPrice]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // "Xem thêm": nối trang kế tiếp vào cuối danh sách, cùng bộ lọc / cách sắp xếp
+  const loadMore = async () => {
+    setLoadingMore(true);
+    try {
+      const res = await productService.getProducts({ ...queryParams, cursor: nextCursor });
+      setProducts((prev) => [...prev, ...res.data.filter((p) => !prev.some((x) => x._id === p._id))]);
+      setNextCursor(res.nextCursor || null);
+    } catch {
+      setError('Không tải thêm được sản phẩm, vui lòng thử lại');
+    } finally {
+      setLoadingMore(false);
+    }
+  };
 
   const handleCategoryChange = (catId) => {
     const params = Object.fromEntries(searchParams.entries());
@@ -270,7 +301,7 @@ export default function ProductListPage() {
             <h2 className="fw-bold fs-5 mb-0">
               {keyword ? `Kết quả tìm kiếm: "${keyword}"` : 'Danh sách sản phẩm'} ({total})
             </h2>
-            <Form.Select value={sort} onChange={(e) => setSort(e.target.value)} className="small w-auto">
+            <Form.Select value={sort} onChange={(e) => updateParams({ sort: e.target.value === 'newest' ? '' : e.target.value })} className="small w-auto">
               <option value="newest">Mới nhất</option>
               <option value="price_asc">Giá tăng dần</option>
               <option value="price_desc">Giá giảm dần</option>
@@ -279,6 +310,7 @@ export default function ProductListPage() {
             </Form.Select>
           </div>
 
+          {error && <div className="alert alert-warning small py-2">{error}</div>}
           {loading ? (
             <div className="text-center py-5">
               <Spinner animation="border" />
@@ -292,6 +324,13 @@ export default function ProductListPage() {
                   <ProductCard product={p} />
                 </Col>
               ))}
+              {nextCursor && (
+                <Col xs={12} className="text-center">
+                  <Button variant="outline-primary" onClick={loadMore} disabled={loadingMore}>
+                    {loadingMore ? 'Đang tải...' : `Xem thêm (còn ${Math.max(0, total - products.length)} sản phẩm)`}
+                  </Button>
+                </Col>
+              )}
             </Row>
           )}
         </Col>

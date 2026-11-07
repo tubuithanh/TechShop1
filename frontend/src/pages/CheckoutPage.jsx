@@ -5,7 +5,7 @@ import { useCart } from '../store/CartContext';
 import { useAuth } from '../store/AuthContext';
 import { useSettings } from '../store/SettingsContext';
 import { orderService } from '../services/orderService';
-import { storeService } from '../services/storeService';
+import { cartService } from '../services/cartService';
 import { paymentService } from '../services/paymentService';
 import api from '../services/api';
 import LocationFields from '../components/LocationFields';
@@ -72,12 +72,19 @@ export default function CheckoutPage() {
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
+  // Chọn sẵn chi nhánh ĐỦ HÀNG cho cả giỏ (API xếp chi nhánh đủ hàng lên đầu); tải lại khi giỏ thay đổi
+  const cartKey = (cart.items || []).map((i) => `${i.variantId}x${i.quantity}`).join(',');
   useEffect(() => {
-    storeService.getStores().then((data) => {
-      setStores(data);
-      if (data.length > 0) setSelectedStoreId(data[0]._id);
-    });
-  }, []);
+    if (!cartKey) return;
+    cartService
+      .getStores()
+      .then((data) => {
+        setStores(data);
+        setSelectedStoreId((cur) => (data.some((s) => s._id === cur && s.enough) ? cur : data[0]?._id || ''));
+      })
+      .catch(() => setStores([]));
+  }, [cartKey]);
+  const selectedStore = stores.find((s) => s._id === selectedStoreId);
 
   // Tính phí ship GIỐNG HỆT logic backend (orderController.js/createOrder) - trước đây trang này
   // hardcode 30.000đ, bỏ qua hoàn toàn ngưỡng miễn phí ship (freeShippingThreshold) admin đã cấu
@@ -131,6 +138,10 @@ export default function CheckoutPage() {
       setError('Vui lòng chọn cửa hàng xử lý đơn hàng');
       return;
     }
+    if (selectedStore && !selectedStore.enough) {
+      setError(`Cửa hàng ${selectedStore.name} không đủ hàng: ${selectedStore.missing.join(', ')}. Vui lòng chọn cửa hàng khác.`);
+      return;
+    }
     setSubmitting(true);
     try {
       const order = await orderService.createOrder({
@@ -179,10 +190,16 @@ export default function CheckoutPage() {
           >
             {stores.map((s) => (
               <option key={s._id} value={s._id}>
-                {s.name} — {s.city}
+                {s.name} — {s.city} {s.enough ? '(đủ hàng)' : `(thiếu ${s.missing.length} sản phẩm)`}
               </option>
             ))}
           </Form.Select>
+          {selectedStore && !selectedStore.enough && (
+            <Alert variant="warning" className="small py-2 mt-n3 mb-4">
+              Chi nhánh này không đủ hàng: {selectedStore.missing.join(', ')}.
+              {stores.some((s) => s.enough) ? ' Vui lòng chọn chi nhánh có ghi "đủ hàng".' : ' Hiện không chi nhánh nào giao đủ cả giỏ, vui lòng giảm số lượng hoặc tách đơn.'}
+            </Alert>
+          )}
 
           <h2 className="fw-medium mb-3 fs-6">Địa chỉ nhận hàng</h2>
           <div className="d-flex flex-column gap-2">

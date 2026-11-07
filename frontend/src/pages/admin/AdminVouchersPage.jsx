@@ -1,9 +1,20 @@
 import { useState } from 'react';
-import { Container, Row, Col, Table, Button, Form, Modal, Badge } from 'react-bootstrap';
+import { Container, Row, Col, Table, Button, Form, Modal, Badge, Alert } from 'react-bootstrap';
 import { voucherService } from '../../services/voucherService';
 import AdminSearchBar from '../../components/admin/AdminSearchBar';
 import useListQuery from '../../hooks/useListQuery';
 import useAdminList from '../../hooks/useAdminList';
+import { useAuth } from '../../store/AuthContext';
+
+// Ô ngày (yyyy-mm-dd, giờ Việt Nam): bắt đầu = 00:00, hết hạn = 23:59:59 của ngày đã chọn. Trước đây gửi thẳng
+// "yyyy-mm-dd" (= 00:00) làm mã hết hạn từ ĐẦU ngày hết hạn, sớm hơn 1 ngày so với ý người tạo.
+const toDayStart = (d) => (d ? new Date(`${d}T00:00:00`).toISOString() : undefined);
+const toDayEnd = (d) => (d ? new Date(`${d}T23:59:59.999`).toISOString() : undefined);
+const toInputDate = (iso) => {
+  if (!iso) return '';
+  const d = new Date(iso);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
 
 const emptyForm = {
   code: '',
@@ -14,12 +25,18 @@ const emptyForm = {
   minOrderValue: 0,
   usageLimit: 0,
   perCustomerLimit: 1,
+  startDate: '',
   endDate: ''
 };
 
 export default function AdminVouchersPage() {
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState(emptyForm);
+  const [editingId, setEditingId] = useState(null);
+  const [formError, setFormError] = useState('');
+  // Nhân viên có quyền "xem khuyến mãi" chỉ xem; tạo / sửa / tắt chỉ admin (backend cũng chặn)
+  const { user } = useAuth();
+  const canEdit = user?.role === 'admin';
   const query = useListQuery(['state']);
   const { q, state } = query.apiParams;
   const { data: vouchers, total, loading, reload: load } = useAdminList(voucherService.getAll, { q, state });
@@ -36,24 +53,59 @@ export default function AdminVouchersPage() {
     }
   ];
 
+  const openForm = (v = null) => {
+    setEditingId(v?._id || null);
+    setFormError('');
+    setForm(
+      v
+        ? { ...emptyForm, ...v, maxDiscountAmount: v.maxDiscountAmount ?? '', startDate: toInputDate(v.startDate), endDate: toInputDate(v.endDate) }
+        : emptyForm
+    );
+    setShowForm(true);
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
-    await voucherService.create({
-      ...form,
+    setFormError('');
+    const payload = {
+      code: form.code,
+      description: form.description,
+      discountType: form.discountType,
       discountValue: Number(form.discountValue),
-      maxDiscountAmount: Number(form.maxDiscountAmount) || undefined,
+      maxDiscountAmount: form.discountType === 'percent' && form.maxDiscountAmount !== '' ? Number(form.maxDiscountAmount) : null,
       minOrderValue: Number(form.minOrderValue) || 0,
       usageLimit: Number(form.usageLimit) || 0,
-      perCustomerLimit: Number(form.perCustomerLimit) || 0
-    });
-    setShowForm(false);
-    setForm(emptyForm);
-    load();
+      perCustomerLimit: Number(form.perCustomerLimit) || 0,
+      startDate: toDayStart(form.startDate),
+      endDate: toDayEnd(form.endDate)
+    };
+    try {
+      if (editingId) await voucherService.update(editingId, payload);
+      else await voucherService.create(payload);
+      setShowForm(false);
+      setForm(emptyForm);
+      load();
+    } catch (err) {
+      setFormError(err.response?.data?.message || 'Không lưu được voucher');
+    }
   };
 
   const handleRemove = async (id) => {
     if (!confirm('Vô hiệu hóa voucher này?')) return;
-    await voucherService.remove(id);
+    try {
+      await voucherService.remove(id);
+    } catch (err) {
+      alert(err.response?.data?.message || 'Không vô hiệu hóa được');
+    }
+    load();
+  };
+
+  const handleEnable = async (v) => {
+    try {
+      await voucherService.update(v._id, { isActive: true });
+    } catch (err) {
+      alert(err.response?.data?.message || 'Không bật lại được');
+    }
     load();
   };
 
@@ -61,17 +113,23 @@ export default function AdminVouchersPage() {
     <Container fluid>
       <div className="d-flex justify-content-between align-items-center mb-4">
         <h1 className="fs-4 fw-bold mb-0">Quản lý khuyến mãi / Voucher</h1>
-        <Button variant="primary" onClick={() => setShowForm(true)}>
-          + Tạo voucher
-        </Button>
+        {canEdit && (
+          <Button variant="primary" onClick={() => openForm()}>
+            + Tạo voucher
+          </Button>
+        )}
       </div>
 
       <Modal show={showForm} onHide={() => setShowForm(false)} centered>
         <Modal.Header closeButton>
-          <Modal.Title>Tạo voucher</Modal.Title>
+          <Modal.Title>{editingId ? `Sửa voucher ${form.code}` : 'Tạo voucher'}</Modal.Title>
         </Modal.Header>
         <Form onSubmit={handleSubmit}>
           <Modal.Body>
+            {formError && <Alert variant="danger" className="small py-2">{formError}</Alert>}
+            {editingId && form.usedCount > 0 && (
+              <Alert variant="info" className="small py-2">Mã đã được dùng {form.usedCount} lượt nên không đổi được tên mã.</Alert>
+            )}
             <Row className="g-3">
               <Col md={6}>
                 <Form.Group>
@@ -79,6 +137,7 @@ export default function AdminVouchersPage() {
                   <Form.Control
                     required
                     placeholder="VD: SALE20"
+                    disabled={Boolean(editingId && form.usedCount > 0)}
                     value={form.code}
                     onChange={(e) => setForm({ ...form, code: e.target.value.toUpperCase() })}
                   />
@@ -154,7 +213,13 @@ export default function AdminVouchersPage() {
               </Col>
               <Col md={6}>
                 <Form.Group>
-                  <Form.Label>Ngày hết hạn</Form.Label>
+                  <Form.Label>Ngày bắt đầu (trống = ngay bây giờ)</Form.Label>
+                  <Form.Control type="date" value={form.startDate} onChange={(e) => setForm({ ...form, startDate: e.target.value })} />
+                </Form.Group>
+              </Col>
+              <Col md={6}>
+                <Form.Group>
+                  <Form.Label>Ngày hết hạn (dùng được hết ngày này)</Form.Label>
                   <Form.Control
                     required
                     type="date"
@@ -180,7 +245,7 @@ export default function AdminVouchersPage() {
               Hủy
             </Button>
             <Button type="submit" variant="success">
-              Tạo voucher
+              {editingId ? 'Lưu thay đổi' : 'Tạo voucher'}
             </Button>
           </Modal.Footer>
         </Form>
@@ -196,7 +261,7 @@ export default function AdminVouchersPage() {
               <th>Giảm giá</th>
               <th>Đã dùng</th>
               <th>Lượt/khách</th>
-              <th>Hết hạn</th>
+              <th>Thời gian</th>
               <th>Trạng thái</th>
               <th>Thao tác</th>
             </tr>
@@ -213,14 +278,29 @@ export default function AdminVouchersPage() {
                   {v.usedCount} / {v.usageLimit || '∞'}
                 </td>
                 <td>{v.perCustomerLimit || '∞'}</td>
-                <td>{new Date(v.endDate).toLocaleDateString('vi-VN')}</td>
+                <td className="small text-nowrap">
+                  {new Date(v.startDate).toLocaleDateString('vi-VN')} – {new Date(v.endDate).toLocaleDateString('vi-VN')}
+                </td>
                 <td>
                   <Badge bg={v.isActive ? 'success' : 'secondary'}>{v.isActive ? 'Hoạt động' : 'Đã tắt'}</Badge>
                 </td>
-                <td>
-                  <Button size="sm" variant="outline-danger" onClick={() => handleRemove(v._id)}>
-                    Vô hiệu hóa
-                  </Button>
+                <td className="text-nowrap">
+                  {canEdit && (
+                    <>
+                      <Button size="sm" variant="outline-primary" className="me-1" onClick={() => openForm(v)}>
+                        Sửa
+                      </Button>
+                      {v.isActive ? (
+                        <Button size="sm" variant="outline-danger" onClick={() => handleRemove(v._id)}>
+                          Vô hiệu hóa
+                        </Button>
+                      ) : (
+                        <Button size="sm" variant="outline-success" onClick={() => handleEnable(v)}>
+                          Bật lại
+                        </Button>
+                      )}
+                    </>
+                  )}
                 </td>
               </tr>
             ))}

@@ -7,6 +7,7 @@ const Store = require('../models/Store');
 const Voucher = require('../models/Voucher');
 const Notification = require('../models/Notification');
 const Setting = require('../models/Setting');
+const User = require('../models/User');
 const asyncHandler = require('../utils/asyncHandler');
 const { emailOrderPlaced, emailOrderStatus } = require('../utils/notifyEmail');
 const { searchFilter } = require('../utils/search');
@@ -14,6 +15,7 @@ const { hasPermission, getScopedStoreId } = require('../middlewares/authMiddlewa
 const { releaseVoucher } = require('../utils/voucherUsage');
 const { withTransaction, BusinessError } = require('../utils/transaction');
 const { validatePhone } = require('../utils/customerValidation');
+const { pointsForOrder, getLoyaltyConfig } = require('../utils/loyalty');
 
 const SHIPPING_FEE_DEFAULT = 30000;
 
@@ -32,13 +34,8 @@ const ORDER_STATUS_TRANSITIONS = {
 const RESTOCK_STATUSES = ['cancelled', 'returned'];
 
 
-// Lọc theo khoảng ngày tạo: from/to dạng YYYY-MM-DD (to tính tới hết ngày đó)
-function dateRange(from, to) {
-  const range = {};
-  if (from && !Number.isNaN(Date.parse(from))) range.$gte = new Date(from);
-  if (to && !Number.isNaN(Date.parse(to))) range.$lte = new Date(new Date(to).getTime() + 24 * 3600 * 1000 - 1);
-  return Object.keys(range).length ? range : null;
-}
+// Lọc theo khoảng ngày tạo: from/to dạng YYYY-MM-DD theo giờ Việt Nam (to tính tới hết ngày đó)
+const { dateRange } = require('../utils/dateRange');
 
 // Đơn có thuộc phạm vi chi nhánh của tài khoản đang thao tác không (admin/staff không gắn chi nhánh: luôn đúng)
 function inScope(req, order) {
@@ -453,6 +450,8 @@ async function transitionOrder(req, order, status, { note, extraSet = {}, extraP
   // trạng thái của nhau.
   // Kèm paymentStatus trong điều kiện vì giá trị mới của nó tính từ giá trị vừa đọc (giống cancelOrder).
   // Đổi trạng thái + hoàn kho + trả lượt mã + số "đã bán" chạy chung 1 transaction.
+  // Điểm thành viên theo cấu hình hiện tại (tắt tích điểm -> đơn giao thành công được 0 điểm)
+  const loyaltyConfig = status === 'delivered' ? await getLoyaltyConfig() : null;
   const updated = await withTransaction(async (session) => {
     const changed = await Order.findOneAndUpdate(
       { _id: order._id, status: order.status, paymentStatus: order.paymentStatus },
@@ -461,6 +460,7 @@ async function transitionOrder(req, order, status, { note, extraSet = {}, extraP
           status,
           ...extraSet,
           ...(status === 'delivered' && order.paymentMode === 'cod' ? { paymentStatus: 'paid' } : {}),
+          ...(status === 'delivered' ? { loyaltyPoints: pointsForOrder(order, loyaltyConfig) } : {}),
           ...(RESTOCK_STATUSES.includes(status) && order.paymentStatus === 'paid' && order.paymentMode !== 'cod'
             ? { paymentStatus: 'refunded' }
             : {})
@@ -478,6 +478,15 @@ async function transitionOrder(req, order, status, { note, extraSet = {}, extraP
     // Đơn bị trả khi đang giao (shipping -> returned) chưa từng được cộng nên không trừ.
     if (status === 'delivered') await adjustSoldCount(order.items, 1, session);
     else if (status === 'returned' && order.status === 'delivered') await adjustSoldCount(order.items, -1, session);
+    // Điểm thành viên đi cùng "đã bán": cộng khi giao thành công, trừ lại đúng số đã cộng khi đơn đã giao bị trả
+    if (status === 'delivered' && changed.loyaltyPoints > 0) {
+      await User.updateOne({ _id: changed.userId }, { $inc: { loyaltyPoints: changed.loyaltyPoints } }, { session });
+    } else if (status === 'returned' && order.status === 'delivered' && changed.loyaltyPoints > 0) {
+      // Không để âm (khách có thể đã bị trừ trước đó do dữ liệu cũ)
+      await User.updateOne({ _id: changed.userId }, [
+        { $set: { loyaltyPoints: { $max: [0, { $subtract: [{ $ifNull: ['$loyaltyPoints', 0] }, changed.loyaltyPoints] }] } } }
+      ], { session });
+    }
     return changed;
   });
   if (!updated) {

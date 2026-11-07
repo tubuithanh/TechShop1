@@ -44,6 +44,26 @@ function validatePassword(password) {
   return null;
 }
 
+// 1 địa chỉ: chỉ lấy các trường của địa chỉ (bỏ _id, trường lạ), rút gọn khoảng trắng, giới hạn độ dài.
+// Dùng chung cho đăng ký và sổ địa chỉ. Trả về { address } hoặc { error }.
+function normalizeAddress(a) {
+  if (!a || typeof a !== 'object' || Array.isArray(a)) return { error: 'Địa chỉ không hợp lệ' };
+  const clean = (v, max = 200) => (typeof v === 'string' || typeof v === 'number' ? String(v) : '').trim().replace(/\s+/g, ' ').slice(0, max);
+  const address = {
+    label: clean(a.label, ADDRESS_LABEL_MAX) || 'Nhà riêng',
+    addressLine1: clean(a.addressLine1),
+    addressLine2: clean(a.addressLine2),
+    city: clean(a.city, 100),
+    state: clean(a.city, 100),
+    pincode: '',
+    orderNote: clean(a.orderNote),
+    isDefault: a.isDefault === true
+  };
+  if (!address.addressLine1) return { error: 'Vui lòng nhập số nhà, tên đường' };
+  if (!address.city) return { error: 'Vui lòng nhập tỉnh/thành phố' };
+  return { address };
+}
+
 // Địa chỉ nhập lúc đăng ký (không bắt buộc, tối đa 5): mỗi địa chỉ đã thêm phải có số nhà/đường và
 // tỉnh/thành. Trả về { addresses, error } - addresses đã chuẩn hóa, luôn có đúng 1 địa chỉ mặc định.
 function normalizeAddresses(input) {
@@ -53,20 +73,8 @@ function normalizeAddresses(input) {
 
   const addresses = [];
   for (let i = 0; i < input.length; i++) {
-    const a = input[i] || {};
-    const clean = (v, max = 200) => String(v || '').trim().replace(/\s+/g, ' ').slice(0, max);
-    const address = {
-      label: clean(a.label, ADDRESS_LABEL_MAX) || 'Nhà riêng',
-      addressLine1: clean(a.addressLine1),
-      addressLine2: clean(a.addressLine2),
-      city: clean(a.city, 100),
-      state: clean(a.city, 100),
-      pincode: '',
-      orderNote: clean(a.orderNote),
-      isDefault: Boolean(a.isDefault)
-    };
-    if (!address.addressLine1) return { error: `Địa chỉ ${i + 1}: vui lòng nhập số nhà, tên đường` };
-    if (!address.city) return { error: `Địa chỉ ${i + 1}: vui lòng nhập tỉnh/thành phố` };
+    const { address, error } = normalizeAddress({ ...(input[i] || {}), isDefault: Boolean(input[i]?.isDefault) });
+    if (error) return { error: `Địa chỉ ${i + 1}: ${error.charAt(0).toLowerCase()}${error.slice(1)}` };
     addresses.push(address);
   }
   // Đúng 1 địa chỉ mặc định: giữ địa chỉ đầu tiên được đánh dấu, nếu không có thì lấy địa chỉ đầu tiên
@@ -77,6 +85,7 @@ function normalizeAddresses(input) {
 
 module.exports = {
   MAX_ADDRESSES,
+  normalizeAddress,
   normalizeName,
   validateName,
   normalizePhone,

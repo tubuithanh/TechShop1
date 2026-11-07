@@ -1,8 +1,12 @@
+const mongoose = require('mongoose');
 const User = require('../models/User');
+const Order = require('../models/Order');
+const Product = require('../models/Product');
+const { tierFor, getLoyaltyConfig } = require('../utils/loyalty');
 const asyncHandler = require('../utils/asyncHandler');
 const { disconnectAccount } = require('../utils/socketAuth');
 const { searchFilter } = require('../utils/search');
-const { normalizeName, validateName, normalizePhone, validatePhone } = require('../utils/customerValidation');
+const { normalizeName, validateName, normalizePhone, validatePhone, normalizeAddress, MAX_ADDRESSES } = require('../utils/customerValidation');
 
 // @route POST /api/users/wishlist/:productId - toggle favoriteProductIds
 const toggleWishlist = asyncHandler(async (req, res) => {
@@ -15,6 +19,10 @@ const toggleWishlist = asyncHandler(async (req, res) => {
     user.favoriteProductIds.splice(index, 1);
     added = false;
   } else {
+    // Chỉ thêm sản phẩm có thật và đang bán (trước đây nhận mã bất kỳ, lưu rác vào danh sách)
+    if (!mongoose.isValidObjectId(productId) || !(await Product.exists({ _id: productId, isActive: true }))) {
+      return res.status(404).json({ message: 'Không tìm thấy sản phẩm' });
+    }
     user.favoriteProductIds.push(productId);
     added = true;
   }
@@ -25,6 +33,25 @@ const toggleWishlist = asyncHandler(async (req, res) => {
 const getWishlist = asyncHandler(async (req, res) => {
   const user = await User.findById(req.account._id).populate('favoriteProductIds');
   res.json({ data: user.favoriteProductIds });
+});
+
+// @route GET /api/users/loyalty - hạng thành viên, điểm, mốc hạng tiếp theo và lịch sử cộng / trừ điểm
+const getLoyalty = asyncHandler(async (req, res) => {
+  const user = await User.findById(req.account._id).select('loyaltyPoints');
+  const orders = await Order.find({ userId: req.account._id, loyaltyPoints: { $gt: 0 }, status: { $in: ['delivered', 'returned'] } })
+    .select('orderCode status loyaltyPoints grandTotal statusHistory createdAt')
+    .sort({ createdAt: -1 })
+    .limit(50);
+  const history = orders.map((o) => ({
+    orderId: o._id,
+    orderCode: o.orderCode,
+    status: o.status,
+    points: o.status === 'returned' ? -o.loyaltyPoints : o.loyaltyPoints,
+    // Ngày đổi sang trạng thái hiện tại (giao thành công / trả hàng)
+    date: [...(o.statusHistory || [])].reverse().find((h) => h.status === o.status)?.changedAt || o.createdAt
+  }));
+  const config = await getLoyaltyConfig();
+  res.json({ data: { ...tierFor(user?.loyaltyPoints, config), enabled: config.enabled, pointValue: config.pointValue, tiers: config.tiers, history } });
 });
 
 const updateProfile = asyncHandler(async (req, res) => {
@@ -64,9 +91,13 @@ function clearOtherDefaults(user, keepId) {
 
 const addAddress = asyncHandler(async (req, res) => {
   const user = await User.findById(req.account._id);
+  // Trước đây nhận nguyên req.body (kể cả _id, trường lạ, chuỗi rỗng) và không giới hạn số địa chỉ
+  if (user.addresses.length >= MAX_ADDRESSES) return res.status(400).json({ message: `Sổ địa chỉ tối đa ${MAX_ADDRESSES} địa chỉ` });
+  const { address: input, error } = normalizeAddress(req.body);
+  if (error) return res.status(400).json({ message: error });
   // Địa chỉ đầu tiên của khách luôn tự động là mặc định, để checkout luôn có địa chỉ để chọn sẵn.
-  const shouldBeDefault = req.body.isDefault === true || user.addresses.length === 0;
-  user.addresses.push({ ...req.body, isDefault: shouldBeDefault });
+  const shouldBeDefault = input.isDefault || user.addresses.length === 0;
+  user.addresses.push({ ...input, isDefault: shouldBeDefault });
   if (shouldBeDefault) {
     const newAddress = user.addresses[user.addresses.length - 1];
     clearOtherDefaults(user, newAddress._id);
@@ -80,7 +111,11 @@ const updateAddress = asyncHandler(async (req, res) => {
   const address = user.addresses.id(req.params.addressId);
   if (!address) return res.status(404).json({ message: 'Không tìm thấy địa chỉ' });
   const wasDefault = address.isDefault;
-  Object.assign(address, req.body);
+  // Sửa 1 phần: ghép trường gửi lên vào địa chỉ cũ rồi kiểm tra lại cả địa chỉ
+  const { address: merged, error } = normalizeAddress({ ...address.toObject(), ...req.body, isDefault: wasDefault });
+  if (error) return res.status(400).json({ message: error });
+  delete merged.isDefault; // mặc định xử lý riêng bên dưới
+  Object.assign(address, merged);
   if (req.body.isDefault === true) {
     clearOtherDefaults(user, address._id);
   } else if (wasDefault && req.body.isDefault === false) {
@@ -126,13 +161,18 @@ const getAllCustomers = asyncHandler(async (req, res) => {
   // Tìm không dấu theo họ tên, email, SĐT (nhận cả tham số cũ "keyword")
   Object.assign(filter, searchFilter(q ?? keyword));
   if (isActive === 'true' || isActive === 'false') filter.isActive = isActive === 'true';
+  const loyaltyConfig = await getLoyaltyConfig();
   const customers = await User.find(filter)
     .select('-password')
     .sort({ createdAt: -1 })
     .skip((page - 1) * limit)
     .limit(Number(limit));
   const total = await User.countDocuments(filter);
-  res.json({ data: customers, total, page: Number(page), totalPages: Math.ceil(total / limit) });
+  const data = customers.map((c) => {
+    const { key, name, color } = tierFor(c.loyaltyPoints, loyaltyConfig);
+    return { ...c.toObject(), tier: { key, name, color } };
+  });
+  res.json({ data, total, page: Number(page), totalPages: Math.ceil(total / limit) });
 });
 
 const toggleCustomerActive = asyncHandler(async (req, res) => {
@@ -145,6 +185,7 @@ const toggleCustomerActive = asyncHandler(async (req, res) => {
 });
 
 module.exports = {
+  getLoyalty,
   toggleWishlist,
   getWishlist,
   updateProfile,

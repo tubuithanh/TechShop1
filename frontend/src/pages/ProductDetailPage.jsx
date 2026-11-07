@@ -49,6 +49,7 @@ export default function ProductDetailPage() {
   const [showStickyBar, setShowStickyBar] = useState(false);
   const [selectedStoreId, setSelectedStoreId] = useState('');
   const [selectedVariantId, setSelectedVariantId] = useState('');
+  const [loadError, setLoadError] = useState('');
 
   // Chọn 1 phiên bản: tự chuyển sang cửa hàng còn hàng của ĐÚNG phiên bản đó (tồn kho tính theo phiên
   // bản), đưa ảnh chính về ảnh của màu đó, và đặt lại số lượng.
@@ -64,30 +65,58 @@ export default function ProductDetailPage() {
     setActiveImage(Math.max(0, imgs.indexOf(variant.image)));
   };
 
+  // Chỉ tải lại khi đổi sản phẩm (trước đây phụ thuộc cả user: đăng nhập / đăng xuất làm tải lại toàn bộ và mất
+  // phiên bản đang chọn). Bỏ qua phản hồi của slug cũ khi khách bấm nhanh sang sản phẩm khác; sản phẩm không tồn
+  // tại / đã ngừng bán thì báo lỗi thay vì quay vòng tải mãi.
   useEffect(() => {
+    let ignore = false;
+    setProduct(null);
+    setLoadError('');
     (async () => {
-      const data = await productService.getProductBySlug(slug);
-      setProduct(data);
-      // Mặc định chọn phiên bản đang bán đầu tiên còn hàng ở bất kỳ cửa hàng nào
-      const active = (data.variants || []).filter((v) => v.isActive);
-      const inStock = active.find((v) => data.inventories?.some((inv) => inv.variantId === v._id && inv.stock > 0));
-      selectVariant(data, inStock || active[0], '');
+      try {
+        const data = await productService.getProductBySlug(slug);
+        if (ignore) return;
+        setProduct(data);
+        // Mặc định chọn phiên bản đang bán đầu tiên còn hàng ở bất kỳ cửa hàng nào
+        const active = (data.variants || []).filter((v) => v.isActive);
+        const inStock = active.find((v) => data.inventories?.some((inv) => inv.variantId === v._id && inv.stock > 0));
+        selectVariant(data, inStock || active[0], '');
 
-      const [rel, rev, qna] = await Promise.all([
-        productService.getRelated(data._id),
-        productService.getReviews(data._id),
-        productService.getQuestions(data._id)
-      ]);
-      setRelated(rel);
-      setReviews(rev);
-      setQuestions(qna);
-
-      if (user) {
-        const wishlist = await userService.getWishlist();
-        setIsWishlisted(wishlist.some((p) => p._id === data._id));
+        const [rel, rev, qna] = await Promise.all([
+          productService.getRelated(data._id).catch(() => []),
+          productService.getReviews(data._id).catch(() => []),
+          productService.getQuestions(data._id).catch(() => [])
+        ]);
+        if (ignore) return;
+        setRelated(rel);
+        setReviews(rev);
+        setQuestions(qna);
+      } catch (err) {
+        if (!ignore) setLoadError(err.response?.status === 404 ? 'Sản phẩm không tồn tại hoặc đã ngừng kinh doanh' : 'Không tải được sản phẩm, vui lòng thử lại');
       }
     })();
-  }, [slug, user]);
+    return () => {
+      ignore = true;
+    };
+  }, [slug]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Danh sách yêu thích chỉ có ở tài khoản khách hàng (API /users là của khách) - nhân viên / admin không gọi
+  const isCustomer = user?.role === 'customer';
+  const productId = product?._id;
+  useEffect(() => {
+    if (!isCustomer || !productId) {
+      setIsWishlisted(false);
+      return;
+    }
+    let ignore = false;
+    userService
+      .getWishlist()
+      .then((list) => !ignore && setIsWishlisted(list.some((p) => p._id === productId)))
+      .catch(() => {});
+    return () => {
+      ignore = true;
+    };
+  }, [isCustomer, productId]);
 
   useEffect(() => {
     const handleScroll = () => setShowStickyBar(window.scrollY > 480);
@@ -95,6 +124,15 @@ export default function ProductDetailPage() {
     return () => window.removeEventListener('scroll', handleScroll);
   }, []);
 
+  if (loadError)
+    return (
+      <Container className="py-5 text-center">
+        <Alert variant="warning" className="d-inline-block">{loadError}</Alert>
+        <div>
+          <Link to="/products">← Xem các sản phẩm khác</Link>
+        </div>
+      </Container>
+    );
   if (!product)
     return (
       <div className="text-center py-5">
@@ -122,6 +160,11 @@ export default function ProductDetailPage() {
   };
 
   const handleAddToCart = async () => {
+    // Tài khoản quản trị không đặt hàng được (backend trả 403 khi thanh toán) - báo ngay tại đây
+    if (user && !isCustomer) {
+      setMessage('Tài khoản quản trị không mua hàng được, vui lòng dùng tài khoản khách hàng');
+      return;
+    }
     if (!selectedVariant) {
       setMessage('Sản phẩm hiện không có phiên bản nào đang bán');
       return;
@@ -144,8 +187,12 @@ export default function ProductDetailPage() {
       setMessage('Vui lòng đăng nhập để thêm vào yêu thích');
       return;
     }
-    const res = await userService.toggleWishlist(product._id);
-    setIsWishlisted(res.added);
+    try {
+      const res = await userService.toggleWishlist(product._id);
+      setIsWishlisted(res.added);
+    } catch (err) {
+      setMessage(err.response?.data?.message || 'Không cập nhật được danh sách yêu thích');
+    }
   };
 
   // Đánh giá của chính khách đang đăng nhập (mỗi khách chỉ có 1 đánh giá/sản phẩm)
@@ -193,6 +240,7 @@ export default function ProductDetailPage() {
             active={activeImage}
             onChange={setActiveImage}
             overlay={
+              (!user || isCustomer) && (
               <Button
                 onClick={handleToggleWishlist}
                 variant={isWishlisted ? 'primary' : 'light'}
@@ -202,6 +250,7 @@ export default function ProductDetailPage() {
               >
                 {isWishlisted ? '♥' : '♡'}
               </Button>
+              )
             }
           />
         </Col>
@@ -318,7 +367,7 @@ export default function ProductDetailPage() {
             </Button>
           </div>
           {message && (
-            <Alert variant="success" className="py-1 px-2 small mb-2">
+            <Alert variant={message.startsWith('Đã') ? 'success' : 'warning'} className="py-1 px-2 small mb-2">
               {message}
             </Alert>
           )}
@@ -382,7 +431,7 @@ export default function ProductDetailPage() {
 
         {activeTab === 'reviews' && (
           <div>
-            {user && !myReview && (
+            {isCustomer && !myReview && (
               <div className="mb-4">
                 <ReviewForm onSubmit={handleCreateReview} />
               </div>
