@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Alert, Badge, Button, Card, Form, Modal } from 'react-bootstrap';
+import { Alert, Badge, Button, Card, Form, Modal, Nav } from 'react-bootstrap';
+import HandoverModal from '../../components/admin/HandoverModal';
+import OrderReceipt from '../../components/admin/OrderReceipt';
+import { orderLabel } from '../../utils/orderWorkflow';
 import api from '../../services/api';
 
 // Nhân viên giao hàng (quyền deliveries.perform): đơn được phân công cho mình (UC38), xác nhận lấy hàng, báo kết
@@ -9,6 +12,10 @@ const STATUS = { confirmed: 'Chi nhánh đang chuẩn bị', processing: 'Chờ 
 const REASONS = ['Không liên lạc được khách', 'Khách hẹn giao hôm khác', 'Sai địa chỉ', 'Khách từ chối nhận hàng'];
 
 export default function AdminMyDeliveriesPage() {
+  const [handover, setHandover] = useState(null);
+  const [details, setDetails] = useState(null);
+  const [view, setView] = useState('active');
+  const [busy, setBusy] = useState(false);
   const [data, setData] = useState({ active: [], codPending: [], codTotal: 0 });
   const [error, setError] = useState('');
   const [failing, setFailing] = useState(null); // đơn đang báo giao thất bại
@@ -24,9 +31,13 @@ export default function AdminMyDeliveriesPage() {
   }, []);
   useEffect(() => {
     load();
+    const timer = setInterval(load, 15000);
+    return () => clearInterval(timer);
   }, [load]);
 
   const run = async (action) => {
+    if (busy) return;
+    setBusy(true);
     setError('');
     try {
       await action();
@@ -34,12 +45,10 @@ export default function AdminMyDeliveriesPage() {
       setError(err.response?.data?.message || 'Thao tác không thành công');
     }
     load();
+    setBusy(false);
   };
   const pickUp = (o) => run(() => api.post(`/deliveries/${o._id}/pickup`));
-  const success = (o) => {
-    const cod = o.paymentMode === 'cod' ? ` và đã thu ${money(o.grandTotal)}` : '';
-    if (window.confirm(`Xác nhận đã giao đơn ${o.orderCode}${cod}?`)) run(() => api.post(`/deliveries/${o._id}/result`, { result: 'success' }));
-  };
+  const success = o => setHandover(o);
   const openFail = (o) => {
     setFailing(o);
     setReason(REASONS[0]);
@@ -54,6 +63,7 @@ export default function AdminMyDeliveriesPage() {
   return (
     <div>
       <h3 className="mb-3">Đơn tôi cần giao</h3>
+      <Nav variant="tabs" activeKey={view} onSelect={setView} className="mb-3"><Nav.Item><Nav.Link eventKey="active">Cần xử lý</Nav.Link></Nav.Item><Nav.Item><Nav.Link eventKey="history">Lịch sử (50 đơn gần nhất)</Nav.Link></Nav.Item></Nav>
       {error && <Alert variant="danger">{error}</Alert>}
       {data.codTotal > 0 && (
         <Alert variant="warning">
@@ -61,14 +71,14 @@ export default function AdminMyDeliveriesPage() {
         </Alert>
       )}
 
-      {data.active.length === 0 && <p className="text-muted">Chưa có đơn nào được phân công cho bạn.</p>}
+      {view === 'active' && data.active.length === 0 && <p className="text-muted">Chưa có đơn nào được phân công cho bạn.</p>}
       <div className="d-grid gap-3" style={{ maxWidth: 720 }}>
-        {data.active.map((o) => (
+        {(view === 'active' ? data.active : data.history || []).map((o) => (
           <Card key={o._id}>
             <Card.Body>
               <div className="d-flex justify-content-between flex-wrap gap-2">
                 <strong>{o.orderCode}</strong>
-                <Badge bg={o.status === 'shipping' ? 'primary' : 'secondary'}>{STATUS[o.status] || o.status}</Badge>
+                <Badge bg={o.status === 'shipping' ? 'primary' : 'secondary'}>{STATUS[o.status] || orderLabel(o)}</Badge>
               </div>
               <div className="mt-2">
                 {o.deliveryAddress?.fullName} - <a href={`tel:${o.deliveryAddress?.phone}`}>{o.deliveryAddress?.phone}</a>
@@ -83,7 +93,7 @@ export default function AdminMyDeliveriesPage() {
                 {o.paymentMode === 'cod' ? (
                   <>Thu hộ: <strong>{money(o.grandTotal)}</strong></>
                 ) : (
-                  <span className="text-success">Đã thanh toán online - không thu tiền</span>
+                  <span className={o.paymentStatus === 'paid' ? 'text-success' : 'text-warning'}>{o.paymentStatus === 'paid' ? 'Đã thanh toán - không thu tiền' : 'Chờ cửa hàng xác nhận thanh toán'}</span>
                 )}
               </div>
               <ul className="small mb-2 mt-2">
@@ -100,13 +110,15 @@ export default function AdminMyDeliveriesPage() {
                 </div>
               )}
               <div className="d-flex gap-2">
-                {o.status === 'processing' && <Button onClick={() => pickUp(o)}>Đã lấy hàng</Button>}
+                {o.status === 'processing' && <Button disabled={busy} onClick={() => pickUp(o)}>Đã lấy hàng</Button>}
                 {o.status === 'shipping' && (
                   <>
-                    <Button variant="success" onClick={() => success(o)}>Giao thành công</Button>
-                    <Button variant="outline-danger" onClick={() => openFail(o)}>Giao không thành công</Button>
+                    <Button disabled={busy} variant="success" onClick={() => success(o)}>Giao thành công</Button>
+                    <Button disabled={busy} variant="outline-danger" onClick={() => openFail(o)}>Giao không thành công</Button>
                   </>
                 )}
+                {o.status === 'returning' && <Alert variant="warning">Mang hàng về chi nhánh để nhân viên xác nhận nhận lại.</Alert>}
+                {view === 'history' && <Button variant="outline-secondary" onClick={() => setDetails(o)}>Xem bàn giao</Button>}
               </div>
             </Card.Body>
           </Card>
@@ -140,6 +152,8 @@ export default function AdminMyDeliveriesPage() {
           <Button variant="danger" onClick={submitFail}>Ghi nhận</Button>
         </Modal.Footer>
       </Modal>
+      {handover && <HandoverModal key={handover._id} order={handover} shipper onHide={() => setHandover(null)} onDone={() => { setHandover(null); load(); }} />}
+      {details && <OrderReceipt order={details} onHide={() => setDetails(null)} />}
     </div>
   );
 }

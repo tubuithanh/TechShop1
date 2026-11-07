@@ -14,7 +14,7 @@ async function loadPayableOrder(req, mode) {
   if (!order || order.userId.toString() !== req.account._id.toString()) return { status: 404, error: 'Không tìm thấy đơn hàng' };
   if (order.paymentMode !== mode) return { status: 400, error: `Đơn hàng không chọn thanh toán qua ${LABEL[mode]}` };
   if (order.paymentStatus === 'paid') return { status: 400, error: 'Đơn hàng đã được thanh toán' };
-  if (['cancelled', 'returned'].includes(order.status)) return { status: 400, error: 'Đơn hàng đã hủy, không thể thanh toán' };
+  if (['cancelled', 'returned', 'returning'].includes(order.status)) return { status: 400, error: 'Đơn hàng đã hủy/trả, không thể thanh toán' };
   if (!canStartPayment(order)) {
     return {
       status: 400,
@@ -28,7 +28,7 @@ async function loadPayableOrder(req, mode) {
 // Chỉ đặt lại "pending" nếu CHƯA thanh toán (điều kiện nguyên tử - tránh đè kết quả "paid" vừa về)
 function rememberAttempt(order, txnRef) {
   return Order.updateOne(
-    { _id: order._id, paymentStatus: { $nin: ['paid', 'refunded'] } },
+    { _id: order._id, paymentStatus: { $nin: ['paid', 'refunded'] }, status: order.status },
     { $set: { 'paymentInfo.txnRef': txnRef, paymentStatus: 'pending' }, $push: { 'paymentInfo.txnRefs': txnRef } }
   );
 }
@@ -88,29 +88,31 @@ async function applyResult(result, io) {
   if (!result.success && order.paymentInfo?.txnRef !== result.txnRef) return { code: 'ok', order };
   let paymentStatus = result.success ? 'paid' : 'failed';
   // Thanh toán thành công nhưng đơn đã bị hủy trong lúc khách đang thanh toán -> cần hoàn tiền
-  if (result.success && ['cancelled', 'returned'].includes(order.status)) paymentStatus = 'refunded';
+  const refundPending = result.success && ['cancelled', 'returned', 'returning'].includes(order.status);
 
   const updated = await Order.findOneAndUpdate(
-    { _id: order._id, paymentStatus: { $nin: ['paid', 'refunded'] } },
+    { _id: order._id, paymentStatus: { $nin: ['paid', 'refunded'] }, status: order.status },
     {
       $set: {
         ...info,
         paymentStatus,
+        ...(refundPending ? { refundStatus: 'pending' } : {}),
         ...(result.success ? { 'paymentInfo.paidAt': new Date(), 'paymentInfo.txnRef': result.txnRef } : {})
       }
     },
     { new: true }
   );
+  if (!updated) return applyResult(result, io);
   if (updated && result.success) {
     await Notification.create({
       userId: order.userId,
       type: 'order',
       title: 'Thanh toán thành công',
       message: `Đơn hàng ${order.orderCode} đã được thanh toán qua ${LABEL[order.paymentMode] || 'cổng thanh toán online'}`,
-      link: `/orders/${order._id}`
+      link: `/account/orders/${order._id}`
     });
     if (io) io.to(`user_${order.userId}`).emit('order:statusUpdated', { orderId: order._id, status: order.status });
-    if (updated.paymentStatus === 'paid') emailPaymentSuccess(updated);
+    if (updated.paymentStatus === 'paid' && updated.refundStatus !== 'pending') emailPaymentSuccess(updated);
   }
   return { code: 'ok', order: updated || order };
 }
@@ -119,6 +121,7 @@ async function applyResult(result, io) {
 const resultView = (order, result) => ({
   success: order.paymentStatus === 'paid',
   paymentStatus: order.paymentStatus,
+  refundStatus: order.refundStatus,
   responseCode: result.responseCode,
   message: result.message,
   orderId: order._id,

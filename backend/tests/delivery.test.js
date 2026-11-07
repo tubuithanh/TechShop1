@@ -13,6 +13,12 @@ const { flushEmails } = require('../utils/notifyEmail');
 const { registerUser } = require('./helpers');
 
 const auth = (req, token) => req.set('Authorization', `Bearer ${token}`);
+async function successPayload(orderId, token) {
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aDr8AAAAASUVORK5CYII=', 'base64');
+  const uploaded = await auth(request(app).post(`/api/deliveries/${orderId}/evidence`), token).attach('images', png, 'proof.png');
+  expect(uploaded.status).toBe(201);
+  return { result: 'success', recipientName: 'Khách', paymentConfirmed: true, evidenceIds: uploaded.body.data.map(e => e._id) };
+}
 afterEach(() => flushEmails());
 const login = async (email) => (await request(app).post('/api/auth/login').send({ email, password: 'abc12345' })).body.accessToken;
 
@@ -71,7 +77,7 @@ describe('Giao nhận hàng (UC37 – UC40)', () => {
     // Đã rời chi nhánh thì không đổi người giao được nữa
     expect((await assign(t.manager, null)).statusCode).toBe(400);
 
-    const done = await auth(request(app).post(`/api/deliveries/${order._id}/result`), t.ship).send({ result: 'success' });
+    const done = await auth(request(app).post(`/api/deliveries/${order._id}/result`), t.ship).send(await successPayload(order._id, t.ship));
     expect(done.body.data).toMatchObject({ status: 'delivered', paymentStatus: 'paid' });
     expect(done.body.data.codCollectedAt).toBeTruthy();
 
@@ -101,12 +107,16 @@ describe('Giao nhận hàng (UC37 – UC40)', () => {
     expect(first.body.data.deliveryAttempts).toHaveLength(1);
     expect(await stock()).toBe(9);
     const second = await report(a, { result: 'failed', reason: 'Khách hẹn hôm khác' });
-    expect(second.body.data.status).toBe('returned'); // đủ 2 lần
+    expect(second.body.data.status).toBe('returning'); // đủ 2 lần, đợi kho nhận
+    expect(await stock()).toBe(9);
+    expect((await auth(request(app).post(`/api/deliveries/${a._id}/receive-return`), t.manager).send({ received: true })).status).toBe(200);
     expect(await stock()).toBe(10);
 
     const b = await start();
     const refused = await report(b, { result: 'failed', reason: 'Đổi ý', refused: true });
-    expect(refused.body.data.status).toBe('returned');
+    expect(refused.body.data.status).toBe('returning');
+    expect(await stock()).toBe(9);
+    expect((await auth(request(app).post(`/api/deliveries/${b._id}/receive-return`), t.manager).send({ received: true })).status).toBe(200);
     expect(await stock()).toBe(10);
     expect((await Order.findById(b._id)).codCollectedAt).toBeFalsy();
   });
@@ -129,7 +139,7 @@ describe('Nhóm quyền giao hàng', () => {
     expect((await assign(null)).statusCode).toBe(400);
     expect((await assign(String(backup._id))).statusCode).toBe(200);
     const t3 = await login('ship3@example.com');
-    const done = await auth(request(app).post(`/api/deliveries/${order._id}/result`), t3).send({ result: 'success' });
+    const done = await auth(request(app).post(`/api/deliveries/${order._id}/result`), t3).send(await successPayload(order._id, t3));
     expect(done.body.data.status).toBe('delivered');
   });
 

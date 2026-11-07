@@ -12,6 +12,7 @@ function formatVND(value) {
 }
 
 const STATUS_LABEL = {
+  ready_for_pickup: 'Sẵn sàng nhận', returning: 'Chờ nhận hàng trả',
   pending: 'Chờ xác nhận',
   confirmed: 'Đã xác nhận',
   processing: 'Đang xử lý',
@@ -21,6 +22,7 @@ const STATUS_LABEL = {
   returned: 'Đã hoàn trả'
 };
 const STATUS_VARIANT = {
+  ready_for_pickup: 'info', returning: 'warning',
   pending: 'secondary',
   confirmed: 'info',
   processing: 'primary',

@@ -4,7 +4,9 @@ const { searchablePlugin } = require('../utils/search');
 const warrantySchema = new mongoose.Schema(
   {
     ticketCode: { type: String, required: true, unique: true },
-    userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+    userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+    customerName: String,
+    customerPhone: String,
     orderId: { type: mongoose.Schema.Types.ObjectId, ref: 'Order', required: true },
     productId: { type: mongoose.Schema.Types.ObjectId, ref: 'Product', required: true },
     productName: String,

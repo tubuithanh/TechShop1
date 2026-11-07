@@ -113,7 +113,8 @@ describe('Thanh toán VNPay', () => {
     expect((await Order.findById(order._id)).paymentStatus).toBe('paid');
 
     const cancel = await auth(request(app).put(`/api/orders/${order._id}/cancel`), ctx.token).send({});
-    expect(cancel.body.data.paymentStatus).toBe('refunded');
+    expect(cancel.body.data.paymentStatus).toBe('paid');
+    expect(cancel.body.data.refundStatus).toBe('pending');
   });
 
   test('TC-29: Thanh toán lại rồi hoàn tất ở lần thử CŨ -> vẫn ghi nhận đúng đơn; kết quả lỗi cũ không đè', async () => {

@@ -15,7 +15,6 @@ const { hasPermission, getScopedStoreId } = require('../middlewares/authMiddlewa
 const { releaseVoucher } = require('../utils/voucherUsage');
 const { withTransaction, BusinessError } = require('../utils/transaction');
 const { validatePhone } = require('../utils/customerValidation');
-const { pointsForOrder, getLoyaltyConfig } = require('../utils/loyalty');
 
 const SHIPPING_FEE_DEFAULT = 30000;
 
@@ -25,9 +24,11 @@ const SHIPPING_FEE_DEFAULT = 30000;
 const ORDER_STATUS_TRANSITIONS = {
   pending: ['confirmed', 'cancelled'],
   confirmed: ['processing', 'cancelled'],
-  processing: ['shipping', 'cancelled'],
-  shipping: ['delivered', 'returned'],
-  delivered: ['returned'],
+  processing: ['shipping', 'ready_for_pickup', 'cancelled'],
+  ready_for_pickup: ['delivered', 'cancelled'],
+  shipping: ['delivered', 'returning'],
+  delivered: ['returning'],
+  returning: ['returned'],
   cancelled: [],
   returned: []
 };
@@ -144,14 +145,14 @@ async function placeOrder(userId, input, session) {
   try {
     // "Nhận" giỏ hàng bằng 1 lệnh có điều kiện: chỉ request lấy được giỏ KHÔNG rỗng và dọn nó về rỗng mới
     // được tạo đơn - bấm "Đặt hàng" 2 lần (hoặc gửi trùng do mất mạng) không tạo 2 đơn.
-    const claimedCart = await Cart.findOneAndUpdate(
+    const claimedCart = input.posItems ? { items: input.posItems } : await Cart.findOneAndUpdate(
       { userId, 'items.0': { $exists: true } },
       { $set: { items: [] } },
       { new: false, session }
     );
     if (!claimedCart) throw new BusinessError(400, 'Giỏ hàng đang trống');
     const cartItemsSnapshot = claimedCart.items;
-    undo.push(() => restoreCartItems(userId, cartItemsSnapshot));
+    if (!input.posItems) undo.push(() => restoreCartItems(userId, cartItemsSnapshot));
 
     // Giá HIỆN TẠI của từng phiên bản, không tin giá đã lưu trong giỏ (giá có thể đã đổi)
     const products = await Product.find({ _id: { $in: cartItemsSnapshot.map((i) => i.productId) } }, null, { session });
@@ -170,6 +171,7 @@ async function placeOrder(userId, input, session) {
         variantLabel: variant.label,
         quantity: item.quantity,
         unitPrice: variant.effectivePrice,
+        vatRate: product.vatRate ?? 10,
         name: product.title,
         image: variant.image || product.featuredImage
       });
@@ -207,6 +209,12 @@ async function placeOrder(userId, input, session) {
           : Math.round(Math.min(voucher.discountValue, itemsTotal + shippingFee));
     }
     const grandTotal = Math.round(Math.max(itemsTotal + shippingFee - discountAmount, 0));
+    const { vat, lines, shippingVat } = orderVat(orderItems, shippingFee, discountAmount, settings?.shippingVatRate ?? 10);
+    orderItems.forEach((item,i)=>{ item.vat=lines[i].vat; item.discountAmount=lines[i].discountAmount; delete item.vatRate; });
+    const vatFingerprint = require('crypto').createHash('sha256').update(JSON.stringify({ lines:orderItems.map(i=>({ productId:String(i.productId),variantId:String(i.variantId),vat:i.vat,discountAmount:i.discountAmount })),shippingVat })).digest('hex');
+    if (input.quote) return { items: orderItems, itemsTotal, shippingFee, discountAmount, grandTotal, vat, shippingVat, vatFingerprint };
+    if (input.posItems && (input.expectedVatFingerprint ? input.expectedVatFingerprint !== vatFingerprint : input.expectedVatRate !== vat.rate)) return await fail(400, 'Thuế suất đã thay đổi, vui lòng tính lại tổng tiền trước khi hoàn tất');
+    if (input.posItems && input.expectedTotal !== grandTotal) return await fail(400, 'Giá hoặc khuyến mãi đã thay đổi, vui lòng tính lại tổng tiền');
 
     // Trừ kho đúng chi nhánh bằng lệnh có điều kiện (stock >= số lượng): 2 đơn tranh món cuối chỉ 1 đơn được
     for (const item of orderItems) {
@@ -235,6 +243,11 @@ async function placeOrder(userId, input, session) {
         {
           orderCode: generateOrderCode(),
           userId,
+          source: input.posItems ? 'pos' : 'online',
+          createdBy: input.createdBy,
+          createdByName: input.createdByName,
+          clientRequestId: input.clientRequestId,
+          requestFingerprint: input.requestFingerprint,
           storeId,
           items: orderItems,
           deliveryAddress,
@@ -245,6 +258,8 @@ async function placeOrder(userId, input, session) {
           discountAmount,
           voucherCode: voucher ? voucher.code : null,
           grandTotal,
+          vat,
+          shippingVat,
           note,
           statusHistory: [{ status: 'pending', note: 'Đơn hàng được tạo', changedBy: userId }]
         }
@@ -278,6 +293,7 @@ const createOrder = asyncHandler(async (req, res) => {
   if (!DELIVERY_METHODS.includes(deliveryMethod)) {
     return res.status(400).json({ message: 'Hình thức nhận hàng không hợp lệ' });
   }
+  if (!['cod', 'bank_transfer', 'vnpay', 'momo'].includes(paymentMode)) return res.status(400).json({ message: 'Hình thức thanh toán không hợp lệ' });
   // Người nhận (tên + SĐT) luôn bắt buộc; giao tận nơi cần thêm địa chỉ và tỉnh/thành. Trước đây không
   // kiểm tra gì - gọi thẳng API vẫn tạo được đơn giao tận nơi không có địa chỉ.
   const addressError = validateDeliveryAddress(deliveryAddress, deliveryMethod);
@@ -320,13 +336,13 @@ const getMyOrders = asyncHandler(async (req, res) => {
 
 // @route GET /api/orders/:id
 const getOrderById = asyncHandler(async (req, res) => {
-  const order = await Order.findById(req.params.id).populate('storeId', 'name city address phoneNumber');
+  const order = await Order.findById(req.params.id).populate('storeId', 'name city address phoneNumber').populate('createdBy handover.by receipt.by', 'name');
   if (!order) return res.status(404).json({ message: 'Không tìm thấy đơn hàng' });
 
   // Trước đây cho phép BẤT KỲ staff nào xem chi tiết đơn hàng bất kỳ, bất kể có quyền 'orders.manage'
   // hay không - lộ dữ liệu đơn hàng (địa chỉ, SĐT, giá trị mua) cho staff không được cấp quyền quản
   // lý đơn hàng, trong khi danh sách đơn hàng (getAllOrders) đã được chặn đúng theo quyền này.
-  const isOwner = order.userId.toString() === req.account._id.toString();
+  const isOwner = String(order.userId) === String(req.account._id);
   if (!isOwner && !hasPermission(req, 'orders.manage')) {
     return res.status(403).json({ message: 'Bạn không có quyền xem đơn hàng này' });
   }
@@ -340,7 +356,7 @@ const getOrderById = asyncHandler(async (req, res) => {
 const cancelOrder = asyncHandler(async (req, res) => {
   const order = await Order.findById(req.params.id);
   if (!order) return res.status(404).json({ message: 'Không tìm thấy đơn hàng' });
-  if (order.userId.toString() !== req.account._id.toString()) {
+  if (String(order.userId) !== String(req.account._id)) {
     return res.status(403).json({ message: 'Bạn không có quyền hủy đơn hàng này' });
   }
   if (!ORDER_STATUS_TRANSITIONS[order.status]?.includes('cancelled')) {
@@ -363,7 +379,7 @@ const cancelOrder = asyncHandler(async (req, res) => {
           status: 'cancelled',
           cancelReason,
           // Đơn đã thanh toán online bị hủy -> chuyển sang "đã hoàn tiền" (bản demo mô phỏng việc hoàn tiền)
-          ...(order.paymentStatus === 'paid' && order.paymentMode !== 'cod' ? { paymentStatus: 'refunded' } : {})
+          ...(order.paymentStatus === 'paid' ? { refundStatus: 'pending' } : {})
         },
         $push: { statusHistory: { status: 'cancelled', note: cancelReason, changedBy: req.account._id } }
       },
@@ -388,6 +404,9 @@ const cancelOrder = asyncHandler(async (req, res) => {
 const getAllOrders = asyncHandler(async (req, res) => {
   const { status, storeId, paymentStatus, paymentMode, from, to, q, page = 1, limit = 20 } = req.query;
   const filter = {};
+  if (req.query.source === 'pos') filter.source = 'pos';
+  if (req.query.source === 'online') filter.source = { $ne: 'pos' };
+  if (DELIVERY_METHODS.includes(req.query.deliveryMethod)) filter.deliveryMethod = req.query.deliveryMethod;
   if (status) filter.status = status;
   if (storeId) filter.storeId = storeId;
   if (paymentStatus) filter.paymentStatus = paymentStatus;
@@ -402,6 +421,7 @@ const getAllOrders = asyncHandler(async (req, res) => {
   const orders = await Order.find(filter)
     .populate('userId', 'displayName email phoneNumber')
     .populate('storeId', 'name city')
+    .populate('createdBy handover.by receipt.by', 'name')
     .sort({ createdAt: -1 })
     .skip((page - 1) * limit)
     .limit(Number(limit));
@@ -413,7 +433,7 @@ const getAllOrders = asyncHandler(async (req, res) => {
 // @route PUT /api/orders/:id/status
 const updateOrderStatus = asyncHandler(async (req, res) => {
   const { status, note } = req.body;
-  const validStatuses = ['pending', 'confirmed', 'processing', 'shipping', 'delivered', 'cancelled', 'returned'];
+  const validStatuses = ['pending', 'confirmed', 'processing', 'ready_for_pickup', 'shipping', 'returning', 'delivered', 'cancelled', 'returned'];
   if (!validStatuses.includes(status)) {
     return res.status(400).json({ message: 'Trạng thái không hợp lệ' });
   }
@@ -423,6 +443,7 @@ const updateOrderStatus = asyncHandler(async (req, res) => {
     return res.status(403).json({ message: 'Đơn hàng thuộc chi nhánh khác, bạn không có quyền xử lý' });
   }
 
+  if (['shipping', 'delivered', 'returned'].includes(status)) return res.status(400).json({ message: 'Vui lòng dùng thao tác lấy hàng, bàn giao hoặc nhận hàng trả tương ứng' });
   const result = await transitionOrder(req, order, status, { note });
   if (result.error) return res.status(result.error.status).json({ message: result.error.message });
   res.json({ data: result.updated });
@@ -432,7 +453,9 @@ const updateOrderStatus = asyncHandler(async (req, res) => {
 // trong 1 transaction cùng hoàn kho / trả lượt mã / số "đã bán", rồi báo khách (thông báo, email, Socket.IO).
 // Dùng chung cho nhân viên xử lý đơn (updateOrderStatus) và nhân viên giao hàng (deliveryController).
 // extraSet / extraPush: trường ghi thêm cùng lệnh (VD lần giao hàng, thời điểm thu COD). Trả { updated } hoặc { error }.
-async function transitionOrder(req, order, status, { note, extraSet = {}, extraPush = {} } = {}) {
+async function transitionOrder(req, order, status, { note, extraSet = {}, extraPush = {}, action } = {}) {
+  if (extraSet.handover?.evidenceIds?.length && !(await require('../utils/transaction').transactionsSupported())) return { error: { status: 503, message: 'Cần MongoDB replica set để lưu bằng chứng và bàn giao an toàn' } };
+  if (status === 'shipping' && order.paymentMode !== 'cod' && order.paymentStatus !== 'paid') return { error: { status: 400, message: 'Cửa hàng cần xác nhận thanh toán trước khi giao' } };
   // Đơn thanh toán online (VNPay/MoMo) phải thanh toán xong mới được xác nhận/giao - nếu không có thể giao hàng
   // khi chưa nhận được tiền. Đơn chưa thanh toán chỉ có thể hủy (khách/admin) hoặc chờ khách thanh toán lại.
   if (Order.ONLINE_PAYMENT_MODES.includes(order.paymentMode) && order.paymentStatus !== 'paid' && !RESTOCK_STATUSES.includes(status)) {
@@ -440,7 +463,13 @@ async function transitionOrder(req, order, status, { note, extraSet = {}, extraP
     return { error: { status: 400, message: `Đơn thanh toán qua ${label} chưa được thanh toán, chưa thể xử lý tiếp` } };
   }
 
-  const allowedNext = ORDER_STATUS_TRANSITIONS[order.status] || [];
+  if (status === 'shipping' && (action !== 'shipperPickup' || order.deliveryMethod !== 'home_delivery')) return { error: { status: 400, message: 'Chỉ shipper được phân công mới xác nhận lấy hàng' } };
+  if (status === 'ready_for_pickup' && order.deliveryMethod !== 'store_pickup') return { error: { status: 400, message: 'Chỉ áp dụng cho đơn nhận tại cửa hàng' } };
+  if (status === 'delivered' && !['deliverySuccess', 'storeHandover'].includes(action)) return { error: { status: 400, message: 'Cần xác nhận bàn giao và thanh toán' } };
+  if (status === 'returned' && action !== 'receiveReturn') return { error: { status: 400, message: 'Kho phải xác nhận nhận hàng trả' } };
+  if (status === 'returning' && !text(note)) return { error: { status: 400, message: 'Cần lý do trả hàng' } };
+  const legacyPickup = action === 'storeHandover' && order.deliveryMethod === 'store_pickup' && order.status === 'shipping';
+  const allowedNext = legacyPickup ? ['delivered'] : (ORDER_STATUS_TRANSITIONS[order.status] || []);
   if (!allowedNext.includes(status)) {
     return { error: { status: 400, message: `Không thể chuyển đơn hàng từ trạng thái "${order.status}" sang "${status}"` } };
   }
@@ -454,13 +483,13 @@ async function transitionOrder(req, order, status, { note, extraSet = {}, extraP
   const loyaltyConfig = status === 'delivered' ? await getLoyaltyConfig() : null;
   const updated = await withTransaction(async (session) => {
     const changed = await Order.findOneAndUpdate(
-      { _id: order._id, status: order.status, paymentStatus: order.paymentStatus },
+      { _id: order._id, status: order.status, paymentStatus: order.paymentStatus, ...(['deliverySuccess', 'deliveryReturn', 'shipperPickup'].includes(action) ? { shipperId: order.shipperId } : {}), ...(action === 'deliveryReturn' ? { $expr: { $eq: [{ $size: { $ifNull: ['$deliveryAttempts', []] } }, order.deliveryAttempts.length] } } : {}) },
       {
         $set: {
           status,
           ...extraSet,
+          ...(status === 'returning' ? { returnRequestedAt: new Date(), returnWasDelivered: order.status === 'delivered' } : {}),
           ...(status === 'delivered' && order.paymentMode === 'cod' ? { paymentStatus: 'paid' } : {}),
-          ...(status === 'delivered' ? { loyaltyPoints: pointsForOrder(order, loyaltyConfig) } : {}),
           ...(RESTOCK_STATUSES.includes(status) && order.paymentStatus === 'paid' && order.paymentMode !== 'cod'
             ? { paymentStatus: 'refunded' }
             : {})
@@ -470,6 +499,10 @@ async function transitionOrder(req, order, status, { note, extraSet = {}, extraP
       { new: true, session }
     );
     if (!changed) return null;
+    if (extraSet.handover?.evidenceIds?.length) {
+      const promoted = await require('../models/DeliveryEvidence').updateMany({ _id: { $in: extraSet.handover.evidenceIds }, orderId: order._id, uploadedBy: req.account._id, expiresAt: { $gt: new Date() } }, { $unset: { expiresAt: '' } }, { session });
+      if (promoted.modifiedCount !== extraSet.handover.evidenceIds.length) throw new BusinessError(409, 'Ảnh đã hết hạn hoặc được sử dụng, vui lòng tải lại');
+    }
     if (RESTOCK_STATUSES.includes(status)) {
       await restoreStock(order.storeId, order.items, session);
       await releaseVoucher(order, session);
@@ -478,27 +511,18 @@ async function transitionOrder(req, order, status, { note, extraSet = {}, extraP
     // Đơn bị trả khi đang giao (shipping -> returned) chưa từng được cộng nên không trừ.
     if (status === 'delivered') await adjustSoldCount(order.items, 1, session);
     else if (status === 'returned' && order.status === 'delivered') await adjustSoldCount(order.items, -1, session);
-    // Điểm thành viên đi cùng "đã bán": cộng khi giao thành công, trừ lại đúng số đã cộng khi đơn đã giao bị trả
-    if (status === 'delivered' && changed.loyaltyPoints > 0) {
-      await User.updateOne({ _id: changed.userId }, { $inc: { loyaltyPoints: changed.loyaltyPoints } }, { session });
-    } else if (status === 'returned' && order.status === 'delivered' && changed.loyaltyPoints > 0) {
-      // Không để âm (khách có thể đã bị trừ trước đó do dữ liệu cũ)
-      await User.updateOne({ _id: changed.userId }, [
-        { $set: { loyaltyPoints: { $max: [0, { $subtract: [{ $ifNull: ['$loyaltyPoints', 0] }, changed.loyaltyPoints] }] } } }
-      ], { session });
-    }
     return changed;
   });
   if (!updated) {
     return { error: { status: 409, message: 'Đơn hàng vừa được cập nhật bởi người khác, vui lòng tải lại' } };
   }
 
-  await Notification.create({
+  if (order.userId) await Notification.create({
     userId: order.userId,
     type: 'order',
     title: 'Cập nhật đơn hàng',
-    message: `Đơn hàng ${order.orderCode} đã chuyển sang trạng thái "${status}"`,
-    link: `/orders/${order._id}`
+    message: status === 'ready_for_pickup' ? `Đơn ${order.orderCode} đã sẵn sàng, vui lòng đến cửa hàng nhận hàng` : `Đơn hàng ${order.orderCode} đã cập nhật trạng thái`,
+    link: `/account/orders/${order._id}`
   });
   emailOrderStatus(updated, status, note);
 
@@ -517,5 +541,5 @@ module.exports = {
   getAllOrders,
   updateOrderStatus,
   transitionOrder,
-  inScope
+  inScope, placeOrder, adjustSoldCount
 };

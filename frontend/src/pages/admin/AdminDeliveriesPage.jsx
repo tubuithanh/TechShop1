@@ -1,6 +1,9 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, Badge, Button, Form, Nav, Table } from 'react-bootstrap';
 import api from '../../services/api';
+import { orderLabel } from '../../utils/orderWorkflow';
+import AdminPagination from '../../components/admin/AdminPagination';
+import { useSettings } from '../../store/SettingsContext';
 
 // Quản lý chi nhánh (quyền deliveries.manage): phân công đơn giao tận nơi cho nhân viên giao hàng (UC37) và xác
 // nhận đã nhận tiền COD nhân viên giao hàng nộp về (UC40). Nhân viên gắn chi nhánh chỉ thấy đơn chi nhánh mình.
@@ -9,23 +12,45 @@ const STATUS = { confirmed: 'Đã xác nhận', processing: 'Đang xử lý', sh
 const ASSIGNABLE = ['confirmed', 'processing'];
 
 export default function AdminDeliveriesPage() {
+  const { settings } = useSettings();
+  const pageSize = settings.productsPerPage || 20;
   const [view, setView] = useState('assign');
   const [orders, setOrders] = useState([]);
   const [shippers, setShippers] = useState([]);
   const [error, setError] = useState('');
+  const [search, setSearch] = useState('');
+  const [query, setQuery] = useState('');
+  const [page, setPage] = useState(1);
+  const [total, setTotal] = useState(0);
+  const [totalPages, setTotalPages] = useState(0);
+  const [codTotal, setCodTotal] = useState(0);
+  const [loading, setLoading] = useState(false);
+  const loadId = useRef(0);
+  useEffect(() => {
+    const timer = setTimeout(() => { setQuery(search.trim()); setPage(1); }, 300);
+    return () => clearTimeout(timer);
+  }, [search]);
 
   const load = useCallback(async () => {
+    const id = ++loadId.current;
+    setLoading(true);
     setError('');
     try {
-      const { data } = await api.get('/deliveries', { params: { view } });
+      const { data } = await api.get('/deliveries', { params: { view, q: query, page, limit: pageSize } });
+      if (id !== loadId.current) return;
+      if (page > 1 && page > data.totalPages) { setPage(Math.max(1, data.totalPages)); return; }
       setOrders(data.data);
+      setTotal(data.total); setTotalPages(data.totalPages); setCodTotal(data.codTotal);
     } catch (err) {
-      setError(err.response?.data?.message || 'Không tải được danh sách');
+      if (id === loadId.current) setError(err.response?.data?.message || 'Không tải được danh sách');
+    } finally {
+      if (id === loadId.current) setLoading(false);
     }
-  }, [view]);
+  }, [view, query, page, pageSize]);
 
   useEffect(() => {
     load();
+    return () => { loadId.current++; };
   }, [load]);
   useEffect(() => {
     api.get('/deliveries/shippers').then(({ data }) => setShippers(data.data)).catch(() => setShippers([]));
@@ -42,15 +67,17 @@ export default function AdminDeliveriesPage() {
   };
   const assign = (orderId, shipperId) => run(() => api.put(`/deliveries/${orderId}/assign`, { shipperId: shipperId || null }));
   const settle = (orderId) => run(() => api.post(`/deliveries/${orderId}/settle-cod`));
-  const codTotal = orders.reduce((sum, o) => sum + o.grandTotal, 0);
 
   return (
     <div>
       <h3 className="mb-3">Phân công giao hàng</h3>
-      <Nav variant="tabs" activeKey={view} onSelect={(k) => setView(k)} className="mb-3">
+      <Nav variant="tabs" activeKey={view} onSelect={(k) => { setView(k); setPage(1); }} className="mb-3">
         <Nav.Item><Nav.Link eventKey="assign">Đơn cần giao</Nav.Link></Nav.Item>
         <Nav.Item><Nav.Link eventKey="cod">Tiền COD chờ đối soát</Nav.Link></Nav.Item>
+        <Nav.Item><Nav.Link eventKey="returns">Nhận hàng trả về</Nav.Link></Nav.Item>
       </Nav>
+      <div className="d-flex gap-2 mb-2"><Form.Control type="search" aria-label="Tìm đơn giao hàng" placeholder="Tìm mã đơn, tên người nhận, SĐT, sản phẩm…" value={search} onChange={e => setSearch(e.target.value)} /><Button variant="outline-secondary" disabled={!search} onClick={() => { setSearch(''); setQuery(''); setPage(1); }}>Xóa tìm kiếm</Button></div>
+      <p className="small text-muted">{loading ? 'Đang tải…' : `${total} đơn phù hợp`}</p>
       {error && <Alert variant="danger">{error}</Alert>}
       {view === 'assign' && shippers.length === 0 && (
         <Alert variant="warning">
@@ -58,7 +85,7 @@ export default function AdminDeliveriesPage() {
         </Alert>
       )}
 
-      {view === 'assign' ? (
+      {view !== 'cod' ? (
         <Table responsive hover size="sm" className="align-middle">
           <thead>
             <tr>
@@ -86,7 +113,7 @@ export default function AdminDeliveriesPage() {
                   {o.paymentMode === 'cod' && <Badge bg="warning" text="dark" className="ms-1">COD</Badge>}
                 </td>
                 <td>
-                  {STATUS[o.status] || o.status}
+                  {STATUS[o.status] || orderLabel(o)}
                   {o.deliveryAttempts?.some((a) => a.result === 'failed') && (
                     <div className="small text-danger">Giao lỗi {o.deliveryAttempts.filter((a) => a.result === 'failed').length} lần</div>
                   )}
@@ -96,7 +123,7 @@ export default function AdminDeliveriesPage() {
                   {o.status === 'shipping' && !shippers.some((s) => s._id === o.shipperId?._id) && (
                     <div className="small text-danger mb-1">Người giao hiện tại không còn hoạt động - chọn người giao thay</div>
                   )}
-                  {ASSIGNABLE.includes(o.status) || !shippers.some((s) => s._id === o.shipperId?._id) ? (
+                  {o.status === 'returning' ? <Button size="sm" onClick={() => { if (window.confirm('Đã nhận lại và kiểm đếm đủ hàng? Hệ thống sẽ hoàn kho.')) run(() => api.post(`/deliveries/${o._id}/receive-return`, { received: true })); }}>Đã nhận hàng trả</Button> : ASSIGNABLE.includes(o.status) || !shippers.some((s) => s._id === o.shipperId?._id) ? (
                     <Form.Select size="sm" value={o.shipperId?._id || ''} onChange={(e) => assign(o._id, e.target.value)}>
                       <option value="">-- Chưa phân công --</option>
                       {shippers.map((s) => (
@@ -122,7 +149,7 @@ export default function AdminDeliveriesPage() {
       ) : (
         <>
           <p>
-            Tổng tiền chờ đối soát: <strong>{money(codTotal)}</strong>
+            Tổng tiền chờ đối soát{query ? ' theo tìm kiếm' : ''}: <strong>{money(codTotal)}</strong>
           </p>
           <Table responsive hover size="sm" className="align-middle">
             <thead>
@@ -155,6 +182,7 @@ export default function AdminDeliveriesPage() {
           </Table>
         </>
       )}
+      <AdminPagination page={page} totalPages={totalPages} total={total} onChange={setPage} />
     </div>
   );
 }

@@ -22,7 +22,6 @@ const TABS = [
   { key: 'theme', label: 'Màu sắc giao diện', icon: PaletteFill },
   { key: 'footer', label: 'Chân trang (Footer)', icon: LayoutTextWindowReverse },
   { key: 'shipping', label: 'Vận chuyển', icon: Truck },
-  { key: 'loyalty', label: 'Hạng thành viên', icon: AwardFill },
   { key: 'seo', label: 'SEO', icon: Search },
   { key: 'maintenance', label: 'Bảo trì', icon: Tools },
   { key: 'security', label: 'Bảo mật', icon: ShieldLockFill },
@@ -352,6 +351,16 @@ export default function AdminSettingsPage() {
                   </>
                 )}
 
+                {activeTab === 'vat' && <>
+                  <SectionTitle icon={CreditCard2FrontFill}>Thuế giá trị gia tăng (VAT)</SectionTitle>
+                  <Form.Group className="mb-3">
+                    <Form.Label>VAT điền sẵn khi thêm sản phẩm (%)</Form.Label>
+                    <Form.Control type="number" min={0} max={100} step={0.01} required value={form.vatRate ?? 10} onChange={e => setField('vatRate', e.target.value === '' ? '' : Number(e.target.value))} />
+                    <Form.Text>Mặc định 10%. Mỗi sản phẩm lưu VAT riêng trong form thêm/sửa sản phẩm.</Form.Text>
+                  </Form.Group>
+                  <Form.Group className="mb-3"><Form.Label>VAT phí giao hàng (%)</Form.Label><Form.Control type="number" required min={0} max={100} step={0.01} value={form.shippingVatRate ?? 10} onChange={e=>setField('shippingVatRate',e.target.value==='' ? '' : Number(e.target.value))} /></Form.Group>
+                  <Alert variant="info">Giá đã gồm VAT. Mỗi dòng hàng tính theo VAT của sản phẩm sau khi phân bổ giảm giá; phí giao hàng dùng mức riêng. Thay đổi mức điền sẵn không đổi VAT sản phẩm đang có hoặc đơn cũ.</Alert>
+                </>}
                 {activeTab === 'shipping' && (
                   <>
                     <SectionTitle icon={Truck}>Vận chuyển</SectionTitle>

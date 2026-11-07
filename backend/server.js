@@ -14,6 +14,7 @@ const HTTPS_PORT = process.env.HTTPS_PORT || 5443;
 
 const dbReady = connectDB().then(async () => {
   await migrateChat();
+  await Promise.all([require('./models/Order').init(), require('./models/DeliveryEvidence').init()]);
   // Chưa có dữ liệu tỉnh/thành, phường/xã -> nạp dữ liệu mặc định (chỉ lần đầu)
   require('./utils/seedLocations')
     .ensureLocationsSeeded()
@@ -77,6 +78,6 @@ setTimeout(runAuditPurge, 60 * 1000).unref(); // lần đầu sau khi server kh�
 dbReady.then(() => server.listen(PORT, () => {
   console.log(`[Server] Đang chạy tại http://localhost:${PORT}`);
 })).catch((err) => {
-  console.error('[Chat] Không thể khởi tạo chat:', err.message);
+  console.error('[Server] Không thể khởi tạo dữ liệu:', err.message);
   process.exit(1);
 });

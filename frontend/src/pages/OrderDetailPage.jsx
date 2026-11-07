@@ -6,9 +6,12 @@ import { warrantyService } from '../services/warrantyService';
 import { paymentService, PAYMENT_GATEWAYS } from '../services/paymentService';
 import { getAccessToken } from '../services/api';
 import { connectSocket } from '../services/socket';
+import { ORDER_LABELS, orderMethod } from '../utils/orderWorkflow';
+import VatBreakdown from '../components/VatBreakdown';
 
-const statusSteps = ['pending', 'confirmed', 'processing', 'shipping', 'delivered'];
+const homeSteps = ['pending', 'confirmed', 'processing', 'shipping', 'delivered'];
 const statusLabel = {
+  ...ORDER_LABELS,
   pending: 'Chờ xác nhận',
   confirmed: 'Đã xác nhận',
   processing: 'Đang xử lý',
@@ -106,6 +109,7 @@ export default function OrderDetailPage() {
       </div>
     );
 
+  const statusSteps = order.deliveryMethod === 'store_pickup' ? ['pending', 'confirmed', 'processing', 'ready_for_pickup', 'delivered'] : homeSteps;
   const currentStepIndex = statusSteps.indexOf(order.status);
 
   return (
@@ -117,6 +121,10 @@ export default function OrderDetailPage() {
       )}
 
       <h1 className="fs-4 fw-bold mb-1">Đơn hàng #{order.orderCode}</h1>
+      <p>{orderMethod(order)}</p>
+      {order.status === 'ready_for_pickup' && <Alert variant="info">Hàng đã sẵn sàng. Vui lòng mang mã đơn đến cửa hàng để nhận.</Alert>}
+      {order.status === 'returning' && <Alert variant="warning">Đơn đang chờ cửa hàng nhận lại hàng.</Alert>}
+      {order.refundStatus === 'pending' && <Alert variant="warning">Đang chờ hoàn tiền. Cửa hàng sẽ cập nhật sau khi hoàn tiền thực tế.</Alert>}
       <p className="small text-muted mb-1">Đặt ngày {new Date(order.createdAt).toLocaleString('vi-VN')}</p>
       <p className="small text-muted mb-4">
         Xử lý tại: <strong>{order.storeId?.name}</strong> ({order.storeId?.address})
@@ -131,7 +139,7 @@ export default function OrderDetailPage() {
         </span>
         {PAYMENT_GATEWAYS[order.paymentMode] &&
           !['paid', 'refunded'].includes(order.paymentStatus) &&
-          !['cancelled', 'returned'].includes(order.status) && (
+          !['cancelled', 'returned', 'returning'].includes(order.status) && (
             <Button size="sm" variant="primary" onClick={handlePay} disabled={paying}>
               {paying
                 ? `Đang chuyển sang ${PAYMENT_GATEWAYS[order.paymentMode].label}...`
@@ -147,7 +155,7 @@ export default function OrderDetailPage() {
         </Alert>
       )}
 
-      {order.status !== 'cancelled' && order.status !== 'returned' && (
+      {!['cancelled', 'returned', 'returning'].includes(order.status) && (
         <div className="d-flex justify-content-between mb-5" style={{ fontSize: '0.75rem' }}>
           {statusSteps.map((s, idx) => (
             <div key={s} className="flex-fill text-center position-relative">
@@ -159,7 +167,7 @@ export default function OrderDetailPage() {
               >
                 {idx + 1}
               </div>
-              <div className="mt-1">{statusLabel[s]}</div>
+              <div className="mt-1">{s === 'delivered' && order.deliveryMethod === 'store_pickup' ? 'Đã bàn giao' : statusLabel[s]}</div>
             </div>
           ))}
         </div>
@@ -202,6 +210,7 @@ export default function OrderDetailPage() {
             <span>Tổng cộng</span>
             <span className="text-primary">{formatVND(order.grandTotal)}</span>
           </div>
+          <VatBreakdown vat={order.vat} />
         </Card.Body>
       </Card>
 

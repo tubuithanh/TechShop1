@@ -36,7 +36,7 @@ const sameLine = (item, productId, variantId) =>
 //   stock = số lượng mua được tối đa trong 1 đơn = tồn kho của cửa hàng còn nhiều hàng nhất ("chỉ còn N sản phẩm")
 async function buildCartResponse(cart) {
   if (!cart.items.length) return { ...cart.toObject(), hasUnavailable: false };
-  const products = await Product.find({ _id: { $in: cart.items.map((i) => i.productId) } }, 'variants isActive');
+  const products = await Product.find({ _id: { $in: cart.items.map((i) => i.productId) } }, 'variants isActive vatRate');
   const productMap = new Map(products.map((p) => [p._id.toString(), p]));
   const stocks = await StoreInventory.aggregate([
     { $match: { variantId: { $in: cart.items.map((i) => i.variantId) }, storeId: { $in: await activeStoreIds() } } },
@@ -57,7 +57,7 @@ async function buildCartResponse(cart) {
     }
     const stock = stockMap.get(String(item.variantId)) || 0;
     const availability = !product?.isActive || !variant?.isActive ? 'unavailable' : stock < item.quantity ? 'out_of_stock' : 'ok';
-    status.push({ availability, stock });
+    status.push({ availability, stock, vatRate:product?.vatRate ?? 10 });
   }
   if (changed) await cart.save();
 

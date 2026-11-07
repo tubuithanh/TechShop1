@@ -9,6 +9,8 @@ import { cartService } from '../services/cartService';
 import { paymentService } from '../services/paymentService';
 import api from '../services/api';
 import LocationFields from '../components/LocationFields';
+import VatBreakdown from '../components/VatBreakdown';
+import { orderVat } from '../utils/vat';
 
 function formatVND(value) {
   return value?.toLocaleString('vi-VN') + 'đ';
@@ -93,7 +95,7 @@ export default function CheckoutPage() {
   const freeShippingThreshold = settings.freeShippingThreshold ?? 0;
   const qualifiesFreeShipping = freeShippingThreshold > 0 && totalAmount >= freeShippingThreshold;
   const shippingFee = deliveryMethod === 'store_pickup' || qualifiesFreeShipping ? 0 : shippingFeeConfig;
-  const grandTotal = Math.max(totalAmount + shippingFee - discount, 0);
+  const grandTotal = Math.round(Math.max(totalAmount + shippingFee - discount, 0));
   // MoMo giới hạn số tiền mỗi giao dịch (1.000đ - 50.000.000đ)
   const momoAllowed = grandTotal >= methods.momoLimits.min && grandTotal <= methods.momoLimits.max;
   // Cổng đang chọn không còn dùng được (chưa cấu hình / vượt giới hạn) -> quay về COD
@@ -398,6 +400,7 @@ export default function CheckoutPage() {
                 <span>Tổng cộng</span>
                 <span className="text-primary">{formatVND(grandTotal)}</span>
               </div>
+              <VatBreakdown vat={orderVat(cart?.items || [], shippingFee, discount, settings.shippingVatRate ?? 10).vat} />
             </Card.Body>
           </Card>
 

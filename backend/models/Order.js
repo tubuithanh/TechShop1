@@ -9,6 +9,8 @@ const orderItemSchema = new mongoose.Schema(
     variantLabel: { type: String, default: '' },
     quantity: { type: Number, required: true },
     unitPrice: { type: Number, required: true },
+    vat: { type: new mongoose.Schema({ rate:Number,included:Boolean,taxableTotal:Number,netAmount:Number,amount:Number }, { _id:false }), default:undefined },
+    discountAmount: Number,
     // Mở rộng thêm để hiển thị nhanh trong lịch sử đơn hàng, không cần populate lại
     name: String,
     image: String
@@ -32,13 +34,19 @@ const deliveryAddressSchema = new mongoose.Schema(
 
 const orderSchema = new mongoose.Schema(
   {
-    userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+    userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+    source: { type: String, enum: ['online', 'pos'], default: 'online' },
+    workflowVersion: { type: Number, default: 2 },
+    createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'Admin' },
+    createdByName: { type: String, default: '' },
+    clientRequestId: String,
+    requestFingerprint: { type: String, select: false },
     storeId: { type: mongoose.Schema.Types.ObjectId, ref: 'Store', required: true },
     deliveryAddress: deliveryAddressSchema,
-    paymentMode: { type: String, enum: ['cod', 'bank_transfer', 'vnpay', 'momo'], required: true },
+    paymentMode: { type: String, enum: ['cod', 'cash', 'bank_transfer', 'vnpay', 'momo'], required: true },
     status: {
       type: String,
-      enum: ['pending', 'confirmed', 'processing', 'shipping', 'delivered', 'cancelled', 'returned'],
+      enum: ['pending', 'confirmed', 'processing', 'ready_for_pickup', 'shipping', 'returning', 'delivered', 'cancelled', 'returned'],
       default: 'pending'
     },
     items: [orderItemSchema],
@@ -51,8 +59,6 @@ const orderSchema = new mongoose.Schema(
     discountAmount: { type: Number, default: 0 },
     voucherCode: { type: String, default: null },
     grandTotal: { type: Number, required: true },
-    // Số điểm thành viên đã cộng cho đơn này khi giao thành công (để trừ lại đúng số đó nếu trả hàng)
-    loyaltyPoints: { type: Number, default: 0 },
     paymentStatus: { type: String, enum: ['pending', 'paid', 'failed', 'refunded'], default: 'pending' },
     // Thông tin giao dịch thanh toán online (VNPay): mã giao dịch lần thử gần nhất + kết quả VNPay trả về
     paymentInfo: {
@@ -92,7 +98,20 @@ const orderSchema = new mongoose.Schema(
     // Tiền COD: nhân viên giao hàng thu lúc giao thành công, rồi nộp cho chi nhánh (quản lý xác nhận đối soát)
     codCollectedAt: Date,
     codSettledAt: Date,
-    codSettledBy: { type: mongoose.Schema.Types.ObjectId, ref: 'Admin' }
+    codSettledBy: { type: mongoose.Schema.Types.ObjectId, ref: 'Admin' },
+    handover: {
+      recipientName: String, differentRecipient: Boolean, note: String,
+      evidenceIds: [{ type: mongoose.Schema.Types.ObjectId, ref: 'DeliveryEvidence' }],
+      at: Date, by: { type: mongoose.Schema.Types.ObjectId, ref: 'Admin' }
+    },
+    receipt: { amount: Number, at: Date, by: { type: mongoose.Schema.Types.ObjectId, ref: 'Admin' }, channel: String },
+    returnRequestedAt: Date,
+    returnWasDelivered: Boolean,
+    returnReceivedAt: Date,
+    returnReceivedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'Admin' },
+    refundStatus: { type: String, enum: ['none', 'pending', 'completed'], default: 'none' },
+    refundedAt: Date,
+    refundedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'Admin' }
   },
   { timestamps: { createdAt: 'createdAt', updatedAt: false }, collection: 'orders' }
 );
@@ -100,6 +119,7 @@ const orderSchema = new mongoose.Schema(
 orderSchema.index({ storeId: 1, createdAt: -1 });
 orderSchema.index({ userId: 1 });
 orderSchema.index({ shipperId: 1, status: 1 });
+orderSchema.index({ createdBy: 1, clientRequestId: 1 }, { unique: true, partialFilterExpression: { clientRequestId: { $type: 'string' } } });
 
 // Tìm kiếm không dấu: mã đơn (cả phần số, VD "000123"), người nhận, SĐT, sản phẩm, mã giảm giá
 orderSchema.plugin(searchablePlugin, {

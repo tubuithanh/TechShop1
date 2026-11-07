@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import CreateCounterWarranty from '../../components/admin/CreateCounterWarranty';
 import { Card, Form, Table, Button, Modal, Row, Col, Badge, Alert, Spinner } from 'react-bootstrap';
 import { PencilSquare, Image as ImageIcon } from 'react-bootstrap-icons';
 import api from '../../services/api';
@@ -20,6 +21,7 @@ import {
 } from '../../constants/warranty';
 
 export default function AdminWarrantiesPage() {
+  const [creating, setCreating] = useState(false);
   const { settings } = useSettings();
   const pageSize = settings.productsPerPage || 20;
   const query = useListQuery(['status', 'method']);
@@ -116,6 +118,8 @@ export default function AdminWarrantiesPage() {
   return (
     <div>
       <h1 className="fs-4 fw-bold mb-4">Quản lý yêu cầu bảo hành</h1>
+      <Button className="mb-3" onClick={() => setCreating(true)}>Tiếp nhận tại cửa hàng</Button>
+      {creating && <CreateCounterWarranty onHide={() => setCreating(false)} onDone={() => { setCreating(false); loadWarranties(); }} />}
       <AdminSearchBar query={query} placeholder="Mã phiếu, mã đơn, SĐT, tên sản phẩm..." filters={filters} total={total} loading={loading} />
       <Card className="shadow-sm">
         <Table striped hover responsive className="mb-0 align-middle">
@@ -135,8 +139,8 @@ export default function AdminWarrantiesPage() {
               <tr key={w._id}>
                 <td className="p-3">{w.ticketCode}</td>
                 <td className="p-3">
-                  {w.userId?.displayName}
-                  <div className="small text-muted">{w.userId?.phoneNumber}</div>
+                  {w.userId?.displayName || w.customerName}
+                  <div className="small text-muted">{w.userId?.phoneNumber || w.customerPhone}</div>
                 </td>
                 <td className="p-3">{w.productId?.title}</td>
                 <td className="p-3">

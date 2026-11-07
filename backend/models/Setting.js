@@ -25,6 +25,8 @@ const settingSchema = new mongoose.Schema(
     maxImagesPerProduct: { type: Number, default: 10, min: 1, max: 20 },
 
     defaultShippingFee: { type: Number, default: 30000, min: 0 },
+    vatRate: { type: Number, default: 10, min: 0, max: 100 },
+    shippingVatRate: { type: Number, default: 10, min: 0, max: 100 },
     freeShippingThreshold: { type: Number, default: 0, min: 0 }, // 0 = tắt tính năng miễn phí ship
     // Giao thất bại (khách hẹn lại, không liên lạc được) quá số lần này thì đơn chuyển sang trả hàng
     maxDeliveryAttempts: { type: Number, default: 3, min: 1, max: 10 },
